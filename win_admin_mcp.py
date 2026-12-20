@@ -819,7 +819,7 @@ TOOLS = [
     {"name": "kill_process", "description": "Forcefully terminate a Windows process by PID or image name (taskkill /F). Destructive: always confirm with the user first. Requires pid or name.",
      "inputSchema": {"type": "object", "properties": {
          "pid": {"type": "number", "description": "process ID from list_processes"}, "name": {"type": "string", "description": "image name like notepad.exe - kills all matching processes"}}}},
-    {"name": "list_services", "description": "List Windows services with name, display name and status (Running/Stopped). Optional text filter and only_running flag. Use for questions about services, spooler, updates, etc.",
+    {"name": "list_services", "description": "List Windows services with service name, display name and status (Running/Stopped/...), up to 50 rows. Optional text filter matches name or display name; only_running=true hides stopped ones. Use for service inventory; to CHANGE a service use service_action. Output: one line per service - status, name and display name.",
      "inputSchema": {"type": "object", "properties": {
          "filter": {"type": "string", "description": "substring filter, case-insensitive"},
          "only_running": {"type": "boolean", "description": "true = only Running services"}}}},
@@ -843,7 +843,7 @@ TOOLS = [
     {"name": "clean_temp", "description": "Clean Windows temp folders (user Temp, C:/Windows/Temp, INetCache). dry_run=true (default) only reports how much space can be freed without deleting anything; run dry_run=false to actually clean. Skips locked files safely.",
      "inputSchema": {"type": "object", "properties": {
          "dry_run": {"type": "boolean", "description": "true (default) = only report how much space could be freed, without deleting anything"}}}},
-    {"name": "find_duplicates", "description": "Find duplicate files in a folder recursively by comparing SHA-256 hashes of files above min_size_kb. Returns groups of identical files. Use to reclaim disk space.",
+    {"name": "find_duplicates", "description": "Find duplicate files in a folder recursively by comparing CONTENT: files above min_size_kb are grouped by size, then hashed with SHA-256. Unlike find_files (search by name), this detects identical content regardless of file names. Returns numbered groups with size and one path per line; a not-found message when there are no duplicates; an error when the path is not a folder.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "folder to scan, e.g. C:/Users/ivan/Downloads"},
          "min_size_kb": {"type": "number", "description": "ignore files smaller than this (default 100 KB)"},
@@ -863,7 +863,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "network_info", "description": "Show network adapters with IPv4/IPv6 addresses, subnet masks, gateways and DNS servers (ipconfig). Use for local network configuration questions.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "wifi_scan", "description": "Scan nearby Wi-Fi networks: SSID, signal strength, channel and authentication (netsh wlan show networks mode=bssid). Requires a Wi-Fi adapter; errors on desktops without one.",
+    {"name": "wifi_scan", "description": "Scan nearby Wi-Fi networks and report SSID, signal strength, channel, band and authentication per BSSID (netsh wlan show networks mode=bssid). Use for wireless environment audits and channel planning; for adapter configuration use network_info instead. Requires a Wi-Fi adapter - returns a clear error on desktops without one. Output mirrors the netsh layout, one block per network.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "installed_programs", "description": "List installed programs with versions from Windows registry uninstall keys (HKLM + HKCU, 32/64-bit). Optional name filter. Use when the user asks what software is installed.",
      "inputSchema": {"type": "object", "properties": {
@@ -875,9 +875,9 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "screenshot", "description": "Capture a full-screen screenshot of the primary monitor and save it as a BMP file (pure ctypes WinAPI, no dependencies). Optional 'path' sets the output file, default is %TEMP%/win_admin_mcp_screen.bmp. Returns the saved file path, resolution and size. Use when the user asks to see or check their screen.",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "absolute file path"}}}},
-    {"name": "clipboard_get", "description": "Read the current text content of the Windows clipboard. Returns a message if the clipboard is empty or holds non-text data.",
+    {"name": "clipboard_get", "description": "Read the current text content of the Windows clipboard (up to 4000 characters). Read counterpart of clipboard_set. Returns a message when the clipboard is empty or holds non-text data (files, images); retries briefly if the clipboard is momentarily locked.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "clipboard_set", "description": "Copy the given text to the Windows clipboard so the user can paste it anywhere.",
+    {"name": "clipboard_set", "description": "Copy the given text to the Windows clipboard so the user can paste it anywhere (Ctrl+V). Write counterpart of clipboard_get. Returns a confirmation with the character count; errors if the clipboard is locked by another application.",
      "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "description": "text to place on the clipboard"}}, "required": ["text"]}},
     {"name": "lock_workstation", "description": "Lock the Windows workstation immediately (like Win+L). The user will need to sign in again.",
      "inputSchema": {"type": "object", "properties": {}}},
@@ -886,14 +886,14 @@ TOOLS = [
          "seconds": {"type": "number", "description": "delay before power action (default 60)"}, "restart": {"type": "boolean", "description": "true = restart, false = power off"}}}},
     {"name": "cancel_shutdown", "description": "Cancel a pending shutdown or restart scheduled with shutdown_pc (shutdown /a).",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "ping_host", "description": "Ping a host (IP address or domain name) using the system ping command. 'count' sets packets sent (default 4). Returns per-reply latency plus min/avg/max statistics and packet loss. Example: host='1.1.1.1' checks basic internet connectivity.",
+    {"name": "ping_host", "description": "Ping a host (IP or domain) using the system ping command and return per-reply latency plus min/avg/max statistics and packet loss. Use for one-off connectivity checks; for comparing DNS providers use dns_test instead. 'count' sets packets sent (default 4). Example: host='1.1.1.1'. Output mirrors the Windows ping summary.",
      "inputSchema": {"type": "object", "properties": {
          "host": {"type": "string", "description": "IP or domain, e.g. 8.8.8.8 or google.com"}, "count": {"type": "number", "description": "number of echo requests (default 4)"}}, "required": ["host"]}},
     {"name": "wake_on_lan", "description": "Send a Wake-on-LAN magic packet to a MAC address to power on a sleeping PC on the network. Optional broadcast address and port (default 9).",
      "inputSchema": {"type": "object", "properties": {
          "mac": {"type": "string", "description": "target MAC, e.g. aa:bb:cc:dd:ee:ff"}, "broadcast": {"type": "string", "description": "broadcast address (default 255.255.255.255)"}, "port": {"type": "number", "description": "UDP port (default 9)"}},
          "required": ["mac"]}},
-    {"name": "find_files", "description": "Search files recursively by wildcard pattern (e.g. *.log) inside a folder. Skips system junk folders, capped by limit and a 30s deadline. Use to locate files.",
+    {"name": "find_files", "description": "Search files recursively by NAME using a wildcard pattern (e.g. *.log, report*.docx) inside a folder. Unlike find_duplicates (which groups identical file CONTENT), this finds files by name. Skips system junk folders (node_modules, .git, Windows), capped by limit and a 30s deadline. Returns a header with the count plus one absolute path per line; returns a not-found message when nothing matches or an error when the path is not a folder.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "folder to search in"}, "pattern": {"type": "string", "description": "wildcard like *.log or report*.docx (default *)"}, "limit": {"type": "number", "description": "max files to return (default 50)"}},
          "required": ["path"]}},
@@ -908,6 +908,47 @@ TOOLS = [
     {"name": "flush_dns", "description": "Flush the Windows DNS resolver cache (ipconfig /flushdns). Use after changing hosts entries or DNS servers, or when sites resolve incorrectly.",
      "inputSchema": {"type": "object", "properties": {}}},
 ]
+
+# MCP annotations: помогают клиенту понять безопасность инструментов
+_ANNOTATIONS = {
+    "system_info": {"readOnlyHint": True, "destructiveHint": False},
+    "list_processes": {"readOnlyHint": True, "destructiveHint": False},
+    "kill_process": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
+    "list_services": {"readOnlyHint": True, "destructiveHint": False},
+    "service_action": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+    "list_startup": {"readOnlyHint": True, "destructiveHint": False},
+    "disable_startup": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
+    "read_hosts": {"readOnlyHint": True, "destructiveHint": False},
+    "add_hosts": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
+    "clean_temp": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
+    "find_duplicates": {"readOnlyHint": True, "destructiveHint": False},
+    "hash_file": {"readOnlyHint": True, "destructiveHint": False},
+    "dns_test": {"readOnlyHint": True, "destructiveHint": False},
+    "run_powershell": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True},
+    "disk_usage": {"readOnlyHint": True, "destructiveHint": False},
+    "network_info": {"readOnlyHint": True, "destructiveHint": False},
+    "wifi_scan": {"readOnlyHint": True, "destructiveHint": False},
+    "installed_programs": {"readOnlyHint": True, "destructiveHint": False},
+    "recent_errors": {"readOnlyHint": True, "destructiveHint": False},
+    "open_ports": {"readOnlyHint": True, "destructiveHint": False},
+    "screenshot": {"readOnlyHint": True, "destructiveHint": False},
+    "clipboard_get": {"readOnlyHint": True, "destructiveHint": False},
+    "clipboard_set": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+    "lock_workstation": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+    "shutdown_pc": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
+    "cancel_shutdown": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+    "ping_host": {"readOnlyHint": True, "destructiveHint": False},
+    "wake_on_lan": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+    "find_files": {"readOnlyHint": True, "destructiveHint": False},
+    "scheduled_tasks": {"readOnlyHint": True, "destructiveHint": False},
+    "battery_status": {"readOnlyHint": True, "destructiveHint": False},
+    "set_dns": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+    "flush_dns": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+}
+
+for _tool in TOOLS:
+    _tool["annotations"] = _ANNOTATIONS.get(
+        _tool["name"], {"readOnlyHint": True, "destructiveHint": False})
 
 HANDLERS = {
     "system_info": tool_system_info,
