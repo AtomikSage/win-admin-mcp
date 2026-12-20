@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Syntax check
+        run: python -m py_compile win_admin_mcp.py
+
+      - name: MCP smoke test (initialize + tools/list)
+        run: |
+          $proc = Start-Process python -ArgumentList '-X','utf8','win_admin_mcp.py' -RedirectStandardInput in.txt -RedirectStandardOutput out.txt -PassThru -NoNewWindow
+          '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | Out-File in.txt -Encoding utf8
+          '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | Out-File in.txt -Append -Encoding utf8
+          Start-Sleep -Seconds 5
+          Stop-Process -Id $proc.Id -Force
+          $out = Get-Content out.txt -Raw
+          if ($out -notmatch '"tools"') { throw "tools/list missing" }
+          Write-Host "smoke test OK"
