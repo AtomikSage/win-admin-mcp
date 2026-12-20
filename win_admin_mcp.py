@@ -174,10 +174,12 @@ def tool_service_action(args):
     return text_result((out or err).strip())
 
 
-REG_SPOTS = [
-    ("HKCU Run", winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run"),
-    ("HKLM Run", winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Run"),
-]
+REG_SPOTS = []
+if winreg is not None:
+    REG_SPOTS = [
+        ("HKCU Run", winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run"),
+        ("HKLM Run", winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Run"),
+    ]
 STARTUP_BACKUP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "startup_backup.json")
 
 
