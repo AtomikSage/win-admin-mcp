@@ -25,7 +25,18 @@ import subprocess
 import sys
 import tempfile
 import time
-import winreg
+
+try:
+    import winreg
+except ImportError:
+    winreg = None  # не Windows: сервер стартует, winreg-инструменты вернут ошибку
+
+IS_WINDOWS = os.name == "nt"
+
+
+def require_windows():
+    if not IS_WINDOWS:
+        raise RuntimeError("Этот инструмент доступен только на Windows")
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "win-admin-mcp"
@@ -93,6 +104,7 @@ def tool_system_info(args=None):
 
 
 def tool_list_processes(args):
+    require_windows()
     name_filter = (args.get("filter") or "").lower()
     limit = int(args.get("limit", 30))
     out, _, _ = run_hidden(["tasklist", "/fo", "csv", "/nh"])
@@ -111,6 +123,7 @@ def tool_list_processes(args):
 
 
 def tool_kill_process(args):
+    require_windows()
     pid = args.get("pid")
     name = args.get("name")
     if pid:
@@ -123,6 +136,7 @@ def tool_kill_process(args):
 
 
 def tool_list_services(args):
+    require_windows()
     name_filter = (args.get("filter") or "").lower()
     only_running = bool(args.get("only_running", False))
     data = ps_json("Get-Service | Select-Object Name, DisplayName, Status | ConvertTo-Json -Compress")
@@ -146,6 +160,7 @@ def tool_list_services(args):
 
 
 def tool_service_action(args):
+    require_windows()
     name = args.get("name", "")
     action = args.get("action", "")
     if not name or action not in ("start", "stop", "restart"):
@@ -167,6 +182,7 @@ STARTUP_BACKUP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "start
 
 
 def tool_list_startup(args=None):
+    require_windows()
     lines = []
     for spot_name, hive, path in REG_SPOTS:
         try:
@@ -196,6 +212,7 @@ def tool_list_startup(args=None):
 
 
 def tool_disable_startup(args):
+    require_windows()
     name = args.get("name", "")
     if not name:
         return err_result("Укажите name (точное имя из list_startup)")
@@ -225,6 +242,7 @@ HOSTS = r"C:\Windows\System32\drivers\etc\hosts"
 
 
 def tool_read_hosts(args=None):
+    require_windows()
     try:
         with open(HOSTS, encoding="utf-8", errors="replace") as fh:
             return text_result(fh.read())
@@ -233,6 +251,7 @@ def tool_read_hosts(args=None):
 
 
 def tool_add_hosts(args):
+    require_windows()
     ip, hostname = args.get("ip", ""), args.get("hostname", "")
     if not ip or not hostname:
         return err_result("Нужны ip и hostname")
@@ -389,6 +408,7 @@ def tool_hash_file(args):
 
 
 def tool_dns_test(args=None):
+    require_windows()
     import threading
     providers = [("Cloudflare", "1.1.1.1"), ("Google", "8.8.8.8"),
                  ("Quad9", "9.9.9.9"), ("AdGuard", "94.140.14.14")]
@@ -423,6 +443,7 @@ def tool_dns_test(args=None):
 
 
 def tool_run_powershell(args):
+    require_windows()
     command = args.get("command", "")
     if not command:
         return err_result("Пустая команда")
@@ -460,6 +481,7 @@ def tool_network_info(args=None):
 
 
 def tool_wifi_scan(args=None):
+    require_windows()
     out, err, code = run_hidden(["netsh", "wlan", "show", "networks", "mode=bssid"], timeout=20)
     if code != 0 or not out.strip():
         return err_result("Wi-Fi адаптер не найден или выключен")
@@ -467,6 +489,7 @@ def tool_wifi_scan(args=None):
 
 
 def tool_installed_programs(args):
+    require_windows()
     name_filter = (args.get("filter") or "").lower()
     limit = int(args.get("limit", 50))
     found = []
@@ -511,6 +534,7 @@ def tool_installed_programs(args):
 
 
 def tool_recent_errors(args):
+    require_windows()
     hours = int(args.get("hours", 24))
     limit = int(args.get("limit", 15))
     data = ps_json(
@@ -528,6 +552,7 @@ def tool_recent_errors(args):
 
 
 def tool_open_ports(args):
+    require_windows()
     out, _, _ = run_hidden(["netstat", "-ano", "-p", "tcp"], timeout=30)
     rows = []
     for line in out.splitlines():
@@ -541,6 +566,7 @@ def tool_open_ports(args):
 
 
 def tool_screenshot(args):
+    require_windows()
     """Скриншот всего экрана в BMP через ctypes (без зависимостей)."""
     import ctypes
     from ctypes import wintypes
@@ -589,6 +615,7 @@ def tool_screenshot(args):
 
 
 def tool_clipboard_get(args=None):
+    require_windows()
     import ctypes
     user32 = ctypes.windll.user32
     kernel32 = ctypes.windll.kernel32
@@ -618,6 +645,7 @@ def tool_clipboard_get(args=None):
 
 
 def tool_clipboard_set(args):
+    require_windows()
     import ctypes
     from ctypes import wintypes
     text = args.get("text", "")
@@ -647,12 +675,14 @@ def tool_clipboard_set(args):
 
 
 def tool_lock_workstation(args=None):
+    require_windows()
     import ctypes
     ctypes.windll.user32.LockWorkStation()
     return text_result("Рабочая станция заблокирована")
 
 
 def tool_shutdown_pc(args):
+    require_windows()
     seconds = int(args.get("seconds", 60))
     restart = bool(args.get("restart", False))
     flag = "/r" if restart else "/s"
@@ -662,11 +692,13 @@ def tool_shutdown_pc(args):
 
 
 def tool_cancel_shutdown(args=None):
+    require_windows()
     out, err, _ = run_hidden(["shutdown", "/a"])
     return text_result("Запланированное выключение отменено")
 
 
 def tool_ping_host(args):
+    require_windows()
     host = args.get("host", "")
     count = int(args.get("count", 4))
     if not host:
@@ -717,6 +749,7 @@ def tool_find_files(args):
 
 
 def tool_scheduled_tasks(args):
+    require_windows()
     name_filter = (args.get("filter") or "").lower()
     out, _, _ = run_hidden(["schtasks", "/query", "/fo", "csv", "/nh"], timeout=60)
     rows = []
@@ -733,6 +766,7 @@ def tool_scheduled_tasks(args):
 
 
 def tool_battery_status(args=None):
+    require_windows()
     try:
         data = ps_json("Get-CimInstance Win32_Battery | Select-Object Name, EstimatedChargeRemaining, BatteryStatus | ConvertTo-Json -Compress")
     except RuntimeError:
@@ -746,6 +780,7 @@ def tool_battery_status(args=None):
 
 
 def tool_set_dns(args):
+    require_windows()
     adapter = args.get("adapter", "")
     primary = args.get("primary", "")
     secondary = args.get("secondary", "")
@@ -764,6 +799,7 @@ def tool_set_dns(args):
 
 
 def tool_flush_dns(args=None):
+    require_windows()
     out, _, _ = run_hidden(["ipconfig", "/flushdns"])
     return text_result("DNS-кеш сброшен\n" + out.strip()[:500])
 
