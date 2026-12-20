@@ -1,0 +1,2 @@
+# win-admin-mcp uses only the Python standard library - no dependencies.
+# This file exists so GitHub dependency graph / Dependabot have data to track.
