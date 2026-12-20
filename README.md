@@ -17,7 +17,7 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 - "Restart the print spooler" -> `service_action`
 - "Block this domain in hosts" -> `add_hosts`
 
-## Tools (33)
+## Tools (45)
 
 | Tool | What it does |
 |---|---|
@@ -47,6 +47,18 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 | `scheduled_tasks` | Windows Task Scheduler entries (filterable) |
 | `battery_status` | battery charge and status |
 | `set_dns` / `flush_dns` | set adapter DNS / flush DNS cache |
+| `disk_health` | SMART-style health of physical drives (SSD/HDD, status, capacity) |
+| `gpu_info` | graphics adapter, driver version, VRAM |
+| `cpu_load` | live CPU/RAM load + top-5 processes by CPU time |
+| `windows_updates` | installed hotfixes + pending updates list |
+| `speed_test` | real download speed via Cloudflare edge |
+| `public_ip` | external IP, ISP, location |
+| `port_check` | is a TCP port open on any host |
+| `wifi_passwords` | recover saved Wi-Fi passwords |
+| `large_files` | biggest files in a folder tree |
+| `folder_size` | per-folder sizes (what ate the disk) |
+| `env_vars` | get/set environment variables |
+| `startup_impact` | autostart ranked by file size |
 
 ## Install
 
@@ -64,7 +76,7 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 }
 ```
 
-3. Restart the client. Done - the agent now has 33 Windows tools.
+3. Restart the client. Done - the agent now has 45 Windows tools.
 
 > Some tools (hosts file, HKLM services) need the client to run **as Administrator**.
 
@@ -93,7 +105,7 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 
 ## Инструменты (14)
 
-См. таблицу выше - все 33 инструмента доступны сразу после подключения.
+См. таблицу выше - все 45 инструментов доступны сразу после подключения.
 
 ## Установка
 
@@ -111,7 +123,7 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 }
 ```
 
-3. Перезапустите клиент - у агента появилось 33 инструмента Windows.
+3. Перезапустите клиент - у агента появилось 45 инструментов Windows.
 
 > Для части инструментов (hosts, системные службы) клиент нужно запускать **от администратора**.
 

@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 
 try:
     import winreg
@@ -40,7 +41,7 @@ def require_windows():
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "win-admin-mcp"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 
 
 # --------------------------------------------------------------------------- #
@@ -806,10 +807,341 @@ def tool_flush_dns(args=None):
     return text_result("DNS-кеш сброшен\n" + out.strip()[:500])
 
 
+SKIP_DIRS = ("node_modules", ".git", "$recycle.bin", "windows", "appdata", "system volume information")
+
+
+def tool_disk_health(args=None):
+    require_windows()
+    out, err, code = run_hidden(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+         "Get-PhysicalDisk | Select-Object FriendlyName, MediaType, BusType, HealthStatus, OperationalStatus, @{n='SizeGB';e={[math]::Round($_.Size/1GB,1)}} | Format-Table -AutoSize | Out-String -Width 200"],
+        timeout=30)
+    if code != 0 or not out.strip():
+        return err_result("Не удалось получить данные дисков: " + err.strip()[:300])
+    return text_result(out.strip())
+
+
+def tool_gpu_info(args=None):
+    require_windows()
+    out, err, code = run_hidden(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+         "Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion, @{n='MemoryGB';e={[math]::Round($_.AdapterRAM/1GB,1)}}, VideoModeDescription, Status | Format-List | Out-String -Width 200"],
+        timeout=30)
+    if code != 0 or not out.strip():
+        return err_result("Не удалось получить данные GPU: " + err.strip()[:300])
+    return text_result(out.strip())
+
+
+def tool_cpu_load(args=None):
+    require_windows()
+    out, err, code = run_hidden(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+         "$cpu=(Get-CimInstance Win32_Processor).LoadPercentage; "
+         "$os=Get-CimInstance Win32_OperatingSystem; "
+         "$total=[math]::Round($os.TotalVisibleMemorySize/1MB,1); "
+         "$free=[math]::Round($os.FreePhysicalMemory/1MB,1); "
+         "$used=$total-$free; $pct=[math]::Round($used/$total*100,0); "
+         "$top=Get-Process | Sort-Object CPU -Descending | Select-Object -First 5 Name, Id, @{n='CPU_s';e={[math]::Round($_.CPU,1)}} | Format-Table -AutoSize | Out-String -Width 120; "
+         "Write-Output ('CPU load: ' + $cpu + '%'); "
+         "Write-Output ('RAM: ' + $used + ' / ' + $total + ' GB (' + $pct + '%)'); "
+         "Write-Output ''; Write-Output 'Top by CPU time:'; Write-Output $top"],
+        timeout=30)
+    if code != 0 or not out.strip():
+        return err_result("Не удалось получить загрузку: " + err.strip()[:300])
+    return text_result(out.strip())
+
+
+def tool_windows_updates(args=None):
+    require_windows()
+    out1, _, _ = run_hidden(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+         "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
+         "Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 10 HotFixID, Description, InstalledOn | Format-Table -AutoSize | Out-String -Width 150"],
+        timeout=30)
+    out2, err2, code2 = run_hidden(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+         "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
+         "try { $s=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher(); "
+         "$r=$s.Search('IsInstalled=0 and IsHidden=0'); "
+         "Write-Output ('Pending updates: ' + $r.Updates.Count); "
+         "$r.Updates | Select-Object -First 15 | ForEach-Object { Write-Output (' - ' + $_.Title) } } "
+         "catch { Write-Output ('WU query failed: ' + $_.Exception.Message) }"],
+        timeout=90)
+    return text_result("=== Последние установленные (10) ===\n" + out1.strip() +
+                       "\n\n=== Ожидающие установки ===\n" + out2.strip())
+
+
+def tool_speed_test(args=None):
+    mb = int((args or {}).get("mb", 25))
+    mb = max(5, min(mb, 200))
+    url = f"https://speed.cloudflare.com/__down?bytes={mb * 1024 * 1024}"
+    req = urllib.request.Request(url, headers={"User-Agent": "win-admin-mcp"})
+    t0 = time.time()
+    got = 0
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            while True:
+                chunk = r.read(65536)
+                if not chunk:
+                    break
+                got += len(chunk)
+    except Exception as e:
+        return err_result(f"Тест не удался: {e}")
+    dt = time.time() - t0
+    if dt <= 0:
+        return err_result("Слишком быстро для замера")
+    mbps = got * 8 / dt / 1_000_000
+    return text_result(f"Скачано: {got / (1024**2):.1f} MB за {dt:.1f} с\nСкорость: {mbps:.1f} Мбит/с (download)")
+
+
+def tool_public_ip(args=None):
+    d = None
+    errors = []
+    for url in ("https://ipinfo.io/json", "https://ifconfig.me/all.json"):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "curl/8"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                d = json.loads(r.read().decode("utf-8"))
+            break
+        except Exception as e:
+            errors.append(f"{url}: {e}")
+    if d is None:
+        try:
+            with urllib.request.urlopen("https://api.ipify.org", timeout=10) as r:
+                ip = r.read().decode("utf-8").strip()
+            return text_result(f"IP: {ip}\n(детали провайдера недоступны: {'; '.join(errors)})")
+        except Exception as e:
+            return err_result(f"Не удалось определить внешний IP: {'; '.join(errors)}; api.ipify.org: {e}")
+    d.setdefault("org", d.get("org") or d.get("asn_org", "?"))
+    d.setdefault("hostname", d.get("hostname", "?"))
+    lines = [f"IP: {d.get('ip', '?')}",
+             f"Провайдер: {d.get('org', '?')}",
+             f"Локация: {d.get('city', '?')}, {d.get('region', '?')}, {d.get('country', '?')}",
+             f"Хостнейм: {d.get('hostname', '?')}"]
+    return text_result("\n".join(lines))
+
+
+def tool_port_check(args):
+    host = args.get("host", "").strip()
+    port = int(args.get("port", 0))
+    if not host or not port:
+        return err_result("Нужны host и port")
+    timeout = float(args.get("timeout", 5))
+    t0 = time.time()
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            dt = (time.time() - t0) * 1000
+            return text_result(f"{host}:{port} — ОТКРЫТ ({dt:.0f} мс)")
+    except socket.timeout:
+        return text_result(f"{host}:{port} — таймаут ({timeout:.0f} с), порт закрыт или фильтруется")
+    except OSError as e:
+        return text_result(f"{host}:{port} — закрыт ({e})")
+
+
+def tool_wifi_passwords(args=None):
+    require_windows()
+    out, err, code = run_hidden(["netsh", "wlan", "show", "profiles"], timeout=20)
+    if code != 0:
+        return err_result("Wi-Fi профили недоступны (нет адаптера?): " + err.strip()[:200])
+    profiles = []
+    for line in out.splitlines():
+        if ":" in line and ("профиль" in line.lower() or "profile" in line.lower()):
+            name = line.split(":", 1)[1].strip()
+            if name:
+                profiles.append(name)
+    if not profiles:
+        return text_result("Сохранённых Wi-Fi профилей нет")
+    lines = [f"Сохранённые Wi-Fi сети ({len(profiles)}):"]
+    for name in profiles:
+        out2, _, _ = run_hidden(["netsh", "wlan", "show", "profile", f"name={name}", "key=clear"], timeout=15)
+        pwd = "—"
+        auth = ""
+        for l2 in out2.splitlines():
+            ll = l2.strip().lower()
+            if ("key content" in ll) or ("содержимое ключа" in ll):
+                pwd = l2.split(":", 1)[1].strip() if ":" in l2 else "—"
+            if ll.startswith(("authentication", "проверка подлинности")) and ":" in l2:
+                auth = l2.split(":", 1)[1].strip()
+        lines.append(f"  {name} [{auth}]: {pwd}")
+    return text_result("\n".join(lines))
+
+
+def tool_large_files(args):
+    folder = args.get("path", "")
+    if not os.path.isdir(folder):
+        return err_result(f"Папка не найдена: {folder}")
+    limit = int(args.get("limit", 20))
+    min_mb = float(args.get("min_size_mb", 100))
+    min_bytes = int(min_mb * 1024 * 1024)
+    found = []
+    deadline = time.time() + 30
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if d.lower() not in SKIP_DIRS]
+        if time.time() > deadline:
+            break
+        for f in files:
+            fp = os.path.join(root, f)
+            try:
+                st = os.stat(fp)
+                if st.st_size >= min_bytes:
+                    found.append((st.st_size, fp))
+            except OSError:
+                pass
+    found.sort(reverse=True)
+    if not found:
+        return text_result(f"Файлов больше {min_mb:.0f} MB не найдено в {folder}")
+    lines = [f"Топ-{min(limit, len(found))} файлов от {min_mb:.0f} MB в {folder}:"]
+    for size, fp in found[:limit]:
+        lines.append(f"{size / (1024**3):6.2f} GB  {fp}" if size >= 1024**3
+                     else f"{size / (1024**2):6.0f} MB  {fp}")
+    return text_result("\n".join(lines))
+
+
+def tool_folder_size(args):
+    folder = args.get("path", "")
+    if not os.path.isdir(folder):
+        return err_result(f"Папка не найдена: {folder}")
+    depth_deadline = time.time() + 60
+    rows = []
+
+    def dir_size(path):
+        total = 0
+        for root, dirs, files in os.walk(path):
+            dirs[:] = [d for d in dirs if d.lower() not in SKIP_DIRS]
+            if time.time() > depth_deadline:
+                break
+            for f in files:
+                try:
+                    total += os.stat(os.path.join(root, f)).st_size
+                except OSError:
+                    pass
+        return total
+
+    try:
+        entries = [e for e in os.scandir(folder) if e.is_dir(follow_symlinks=False)]
+    except OSError as e:
+        return err_result(f"Нет доступа: {e}")
+    for e in entries:
+        rows.append((dir_size(e.path), e.name))
+    rows.sort(reverse=True)
+    lines = [f"Размер папок в {folder}:"]
+    total_shown = 0
+    for size, name in rows[:30]:
+        total_shown += size
+        lines.append(f"{size / (1024**3):8.2f} GB  {name}" if size >= 1024**3
+                     else f"{size / (1024**2):8.0f} MB  {name}")
+    lines.append(f"---\nИтого (показано): {total_shown / (1024**3):.2f} GB")
+    return text_result("\n".join(lines))
+
+
+def tool_env_vars(args):
+    require_windows()
+    action = args.get("action", "get")
+    name = args.get("name", "").strip()
+    if action == "get":
+        name_filter = name.lower()
+        lines = []
+        for k in sorted(os.environ):
+            if not name_filter or name_filter in k.lower():
+                lines.append(f"{k}={os.environ[k]}")
+        if not lines:
+            return text_result(f"Переменная '{name}' не найдена" if name_filter else "Переменных нет")
+        return text_result(f"Переменные окружения ({len(lines)}):\n" + "\n".join(lines[:100]))
+    # set
+    value = args.get("value", "")
+    if not name:
+        return err_result("Нужен параметр name для установки")
+    out, err, code = run_hidden(["setx", name, value], timeout=15)
+    if code != 0:
+        return err_result("setx не удался: " + (err.strip() or out.strip())[:300])
+    return text_result(f"Переменная {name} установлена (user scope, действует в новых процессах)")
+
+
+def tool_startup_impact(args=None):
+    require_windows()
+    entries = []
+    for spot_name, hive, path in REG_SPOTS:
+        try:
+            key = winreg.OpenKey(hive, path, 0, winreg.KEY_READ)
+            i = 0
+            while True:
+                try:
+                    nm, value, _ = winreg.EnumValue(key, i)
+                    i += 1
+                    exe = value.strip().strip('"').split('"')[0]
+                    size_mb = 0.0
+                    try:
+                        if os.path.isfile(exe):
+                            size_mb = os.stat(exe).st_size / (1024 * 1024)
+                    except OSError:
+                        pass
+                    entries.append((spot_name, nm, exe, size_mb))
+                except OSError:
+                    break
+            winreg.CloseKey(key)
+        except OSError:
+            pass
+    startup_dir = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup")
+    if os.path.isdir(startup_dir):
+        for f in os.listdir(startup_dir):
+            fp = os.path.join(startup_dir, f)
+            try:
+                entries.append(("Startup folder", f, fp, os.stat(fp).st_size / (1024 * 1024)))
+            except OSError:
+                entries.append(("Startup folder", f, fp, 0.0))
+    if not entries:
+        return text_result("Автозагрузка пуста")
+    entries.sort(key=lambda x: -x[3])
+    lines = [f"Автозагрузка по размеру файлов ({len(entries)} элементов):"]
+    for spot, nm, exe, mb in entries[:40]:
+        size_s = f"{mb:8.1f} MB" if mb else "     —   "
+        lines.append(f"{size_s}  {nm}  ({spot})")
+    lines.append("\nОтключить: disable_startup с точным именем из второй колонки")
+    return text_result("\n".join(lines))
+
+
 # --------------------------------------------------------------------------- #
 #  tools schema
 # --------------------------------------------------------------------------- #
 TOOLS = [
+    {"name": "disk_health", "description": "Show SMART-style health status of physical drives: name, media type (SSD/HDD), bus, health and operational status, capacity. Uses Get-PhysicalDisk. Use when the user suspects disk problems or asks about drive health; for free space use disk_usage instead. Output: a table, one row per physical disk.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "gpu_info", "description": "Show graphics adapter details: name, driver version, video memory, current resolution mode and status (Win32_VideoController). Use when the user asks about their GPU or graphics driver; for CPU/RAM use system_info or cpu_load. Output: a property list per adapter.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "cpu_load", "description": "Live load snapshot: current CPU usage percent, RAM used/total, and the top-5 processes by accumulated CPU time. Use when the PC feels slow right now and the user asks what is loading the machine; for a full process inventory use list_processes. Output: metrics plus a small table.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "windows_updates", "description": "Show Windows Update status: the 10 most recently installed hotfixes and the list of pending updates (via the WU COM API, may take up to a minute). Use when the user asks about system updates or missing patches. Output: two sections - installed and pending titles.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "speed_test", "description": "Measure real download speed by fetching a test file from Cloudflare's edge (default 25 MB, adjustable via 'mb', capped at 200 MB). Reports downloaded size, elapsed time and Mbps. Use when the user complains about slow internet; for DNS latency comparison use dns_test, for connectivity use ping_host.",
+     "inputSchema": {"type": "object", "properties": {
+         "mb": {"type": "number", "description": "test file size in MB (default 25, max 200)"}}}},
+    {"name": "public_ip", "description": "Show the machine's public IP address, ISP/organization, approximate location and hostname (ipinfo.io). Use when the user asks for their external IP; for local adapter addresses use network_info. Output: four labelled lines.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "port_check", "description": "Check whether a TCP port on a remote (or local) host is open by attempting a socket connection. Reports open/closed/timeout with connect latency in ms. Example: host='192.168.1.1', port=445. Use to verify a server is reachable; for listening ports on THIS machine use open_ports instead.",
+     "inputSchema": {"type": "object", "properties": {
+         "host": {"type": "string", "description": "IP or hostname to connect to"},
+         "port": {"type": "number", "description": "TCP port number, e.g. 3389"},
+         "timeout": {"type": "number", "description": "seconds to wait (default 5)"}},
+         "required": ["host", "port"]}},
+    {"name": "wifi_passwords", "description": "Recover saved Wi-Fi network passwords from Windows profiles (netsh wlan show profile ... key=clear). Lists every saved SSID with its auth type and stored password. Use when the user forgot their Wi-Fi password. Sensitive: show results only to the machine owner.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "large_files", "description": "Find the biggest files in a folder tree: walks recursively (skipping junk folders, 30s deadline) and returns the top files at or above min_size_mb, largest first. Use to hunt what is eating disk space; for per-folder totals use folder_size, for identical content use find_duplicates. Output: size plus absolute path per line.",
+     "inputSchema": {"type": "object", "properties": {
+         "path": {"type": "string", "description": "folder to scan, e.g. C:/Users/ivan"},
+         "min_size_mb": {"type": "number", "description": "only files at least this big (default 100 MB)"},
+         "limit": {"type": "number", "description": "max files to return (default 20)"}},
+         "required": ["path"]}},
+    {"name": "folder_size", "description": "Show the total size of every subfolder inside a folder, sorted descending (up to 30 rows, 60s deadline). Use to find which directory consumes disk space, then drill into the biggest one; for individual big files use large_files. Output: size plus folder name per line with a grand total.",
+     "inputSchema": {"type": "object", "properties": {
+         "path": {"type": "string", "description": "parent folder to measure, e.g. C:/Users/ivan"}},
+         "required": ["path"]}},
+    {"name": "env_vars", "description": "Get or set Windows environment variables. action='get' (default) lists variables, optionally filtered by 'name' substring (up to 100 rows). action='set' writes a user-scope variable via setx (requires 'name' and 'value') and affects new processes only. Use for PATH/JAVA_HOME style questions.",
+     "inputSchema": {"type": "object", "properties": {
+         "action": {"type": "string", "enum": ["get", "set"], "description": "get (default) or set"},
+         "name": {"type": "string", "description": "variable name; filter for get, target for set"},
+         "value": {"type": "string", "description": "value to write (required for set)"}}}},
+    {"name": "startup_impact", "description": "Rank autostart entries by on-disk file size to spot heavy programs slowing the boot: registry Run keys plus the Startup folder, largest first. Unlike list_startup (plain inventory), this adds per-entry file size. Use disable_startup with the shown name to remove an entry.",
+     "inputSchema": {"type": "object", "properties": {}}},
     {"name": "system_info", "description": "Get system information: OS version, CPU model and core count, total/free RAM, last boot time. Use when the user asks what computer or hardware they have.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "list_processes", "description": "List running Windows processes with PID and memory usage. Optional name filter. Use when the user asks what is running, what eats RAM, or before killing a process.",
@@ -911,6 +1243,18 @@ TOOLS = [
 
 # MCP annotations: помогают клиенту понять безопасность инструментов
 _ANNOTATIONS = {
+    "disk_health": {"readOnlyHint": True, "destructiveHint": False},
+    "gpu_info": {"readOnlyHint": True, "destructiveHint": False},
+    "cpu_load": {"readOnlyHint": True, "destructiveHint": False},
+    "windows_updates": {"readOnlyHint": True, "destructiveHint": False},
+    "speed_test": {"readOnlyHint": True, "destructiveHint": False},
+    "public_ip": {"readOnlyHint": True, "destructiveHint": False},
+    "port_check": {"readOnlyHint": True, "destructiveHint": False},
+    "wifi_passwords": {"readOnlyHint": True, "destructiveHint": False},
+    "large_files": {"readOnlyHint": True, "destructiveHint": False},
+    "folder_size": {"readOnlyHint": True, "destructiveHint": False},
+    "env_vars": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+    "startup_impact": {"readOnlyHint": True, "destructiveHint": False},
     "system_info": {"readOnlyHint": True, "destructiveHint": False},
     "list_processes": {"readOnlyHint": True, "destructiveHint": False},
     "kill_process": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
@@ -951,6 +1295,18 @@ for _tool in TOOLS:
         _tool["name"], {"readOnlyHint": True, "destructiveHint": False})
 
 HANDLERS = {
+    "disk_health": tool_disk_health,
+    "gpu_info": tool_gpu_info,
+    "cpu_load": tool_cpu_load,
+    "windows_updates": tool_windows_updates,
+    "speed_test": tool_speed_test,
+    "public_ip": tool_public_ip,
+    "port_check": tool_port_check,
+    "wifi_passwords": tool_wifi_passwords,
+    "large_files": tool_large_files,
+    "folder_size": tool_folder_size,
+    "env_vars": tool_env_vars,
+    "startup_impact": tool_startup_impact,
     "system_info": tool_system_info,
     "list_processes": tool_list_processes,
     "kill_process": tool_kill_process,
