@@ -814,8 +814,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "list_processes", "description": "List running Windows processes with PID and memory usage. Optional name filter. Use when the user asks what is running, what eats RAM, or before killing a process.",
      "inputSchema": {"type": "object", "properties": {
-         "filter": {"type": "string", "description": "подстрока имени процесса"},
-         "limit": {"type": "number", "description": "макс. строк (30)"}}}},
+         "filter": {"type": "string", "description": "substring to match against process names"},
+         "limit": {"type": "number", "description": "max rows to return (default 30)"}}}},
     {"name": "kill_process", "description": "Forcefully terminate a Windows process by PID or image name (taskkill /F). Destructive: always confirm with the user first. Requires pid or name.",
      "inputSchema": {"type": "object", "properties": {
          "pid": {"type": "number"}, "name": {"type": "string"}}}},
@@ -824,24 +824,24 @@ TOOLS = [
          "filter": {"type": "string"}, "only_running": {"type": "boolean"}}}},
     {"name": "service_action", "description": "Start, stop or restart a Windows service by its short name (e.g. spooler, wuauserv) via sc.exe. Use when the user asks to restart a service like print spooler. May require administrator rights.",
      "inputSchema": {"type": "object", "properties": {
-         "name": {"type": "string", "description": "имя службы (spooler, wuauserv...)"},
+         "name": {"type": "string", "description": "service short name, e.g. spooler, wuauserv"},
          "action": {"type": "string", "enum": ["start", "stop", "restart"]}},
          "required": ["name", "action"]}},
     {"name": "list_startup", "description": "List Windows autostart entries: registry Run keys (HKCU and HKLM) plus the Startup folder, including entries previously disabled by this server. Use when the user asks why the PC boots slowly or what starts with Windows.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "disable_startup", "description": "Disable an autostart entry by exact name from list_startup. Reversible: the value is backed up to startup_backup.json before removal. Use to speed up boot; confirm with the user first.",
      "inputSchema": {"type": "object", "properties": {
-         "name": {"type": "string", "description": "точное имя из list_startup"}},
+         "name": {"type": "string", "description": "exact entry name as shown by list_startup"}},
          "required": ["name"]}},
-    {"name": "read_hosts", "description": "Read the Windows hosts file (C:\Windows\System32\drivers\etc\hosts). Use to inspect DNS overrides or blocked domains.",
+    {"name": "read_hosts", "description": "Read the Windows hosts file (C:/Windows/System32/drivers/etc/hosts). Use to inspect DNS overrides or blocked domains.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "add_hosts", "description": "Append an ip-to-hostname mapping to the Windows hosts file and flush the DNS cache. Use to block a domain (e.g. 0.0.0.0 example.com) or create a local alias. Requires administrator rights.",
      "inputSchema": {"type": "object", "properties": {
          "ip": {"type": "string"}, "hostname": {"type": "string"}},
          "required": ["ip", "hostname"]}},
-    {"name": "clean_temp", "description": "Clean Windows temp folders (user Temp, C:\Windows\Temp, INetCache). dry_run=true (default) only reports how much space can be freed without deleting anything; run dry_run=false to actually clean. Skips locked files safely.",
+    {"name": "clean_temp", "description": "Clean Windows temp folders (user Temp, C:/Windows/Temp, INetCache). dry_run=true (default) only reports how much space can be freed without deleting anything; run dry_run=false to actually clean. Skips locked files safely.",
      "inputSchema": {"type": "object", "properties": {
-         "dry_run": {"type": "boolean", "description": "true = только посчитать, не удалять"}}}},
+         "dry_run": {"type": "boolean", "description": "true (default) = report only, do not delete anything"}}}},
     {"name": "find_duplicates", "description": "Find duplicate files in a folder recursively by comparing SHA-256 hashes of files above min_size_kb. Returns groups of identical files. Use to reclaim disk space.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string"}, "min_size_kb": {"type": "number"},
