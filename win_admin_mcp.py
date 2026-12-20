@@ -853,7 +853,7 @@ TOOLS = [
          "path": {"type": "string", "description": "absolute file path"},
          "algorithm": {"type": "string", "enum": ["md5", "sha1", "sha256", "sha512"], "description": "hash algorithm, default sha256"}},
          "required": ["path"]}},
-    {"name": "dns_test", "description": "Measure DNS resolution latency of major public providers (Cloudflare, Google, Quad9, AdGuard) in parallel. Use when the user complains about slow internet or asks which DNS is fastest.",
+    {"name": "dns_test", "description": "Measure DNS lookup latency of major public resolvers (Cloudflare 1.1.1.1, Google 8.8.8.8, Quad9, AdGuard) in parallel threads and rank them fastest to slowest. Use when the user asks which DNS to pick; to actually apply a server to an adapter use set_dns, and for a plain reachability check of one host use ping_host. Output: one 'provider (IP): N ms' line per resolver; unreachable providers are marked with an error line instead of failing the tool.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "run_powershell", "description": "Run an arbitrary PowerShell command and return its stdout/stderr and exit code. Powerful escape hatch for any Windows administration task not covered by other tools. Use carefully; confirm destructive commands with the user.",
      "inputSchema": {"type": "object", "properties": {
@@ -865,13 +865,13 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "wifi_scan", "description": "Scan nearby Wi-Fi networks and report SSID, signal strength, channel, band and authentication per BSSID (netsh wlan show networks mode=bssid). Use for wireless environment audits and channel planning; for adapter configuration use network_info instead. Requires a Wi-Fi adapter - returns a clear error on desktops without one. Output mirrors the netsh layout, one block per network.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "installed_programs", "description": "List installed programs with versions from Windows registry uninstall keys (HKLM + HKCU, 32/64-bit). Optional name filter. Use when the user asks what software is installed.",
+    {"name": "installed_programs", "description": "List installed programs with name and version from the Windows registry uninstall keys (HKLM + HKCU, both 32/64-bit views). Optional 'filter' matches a name substring; 'limit' caps the list (default 50, extra entries are silently truncated, raise it to see more). Output: one 'name - version' line per program; empty result yields a not-found message. Read-only inventory tool - it cannot uninstall anything; use run_powershell for that. Compare with list_processes (running processes, not installed software).",
      "inputSchema": {"type": "object", "properties": {
          "filter": {"type": "string", "description": "substring to match against program names"}, "limit": {"type": "number", "description": "max entries to return (default 50)"}}}},
     {"name": "recent_errors", "description": "Read recent error-level entries from Windows event logs (System and Application) with timestamp, provider name and message. Use for troubleshooting crashes, failed services and driver issues. Example: 'hours'=24, 'limit'=10 returns the 10 newest errors from the last day. Output: one line per event, e.g. [time] Provider (ID): message.",
      "inputSchema": {"type": "object", "properties": {
          "hours": {"type": "number", "description": "look back this many hours (default 24)"}, "limit": {"type": "number", "description": "max events to return (default 15)"}}}},
-    {"name": "open_ports", "description": "List listening TCP ports with the owning process PID (netstat -ano). Use to find what occupies a port or audit exposed services.",
+    {"name": "open_ports", "description": "List all listening TCP ports with local address and owning process PID (netstat -ano), one line per entry. Use to find what occupies a specific port or audit which services are exposed; to then identify or terminate the owning process use list_processes / kill_process with the reported PID. Output mirrors netstat: address:port plus PID; on systems without netstat the tool reports the command failure instead of crashing.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "screenshot", "description": "Capture a full-screen screenshot of the primary monitor and save it as a BMP file (pure ctypes WinAPI, no dependencies). Optional 'path' sets the output file, default is %TEMP%/win_admin_mcp_screen.bmp. Returns the saved file path, resolution and size. Use when the user asks to see or check their screen.",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "absolute file path"}}}},
