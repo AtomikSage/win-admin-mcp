@@ -19,12 +19,22 @@ jobs:
         run: python -m py_compile win_admin_mcp.py
 
       - name: MCP smoke test (initialize + tools/list)
+        shell: python
         run: |
-          $proc = Start-Process python -ArgumentList '-X','utf8','win_admin_mcp.py' -RedirectStandardInput in.txt -RedirectStandardOutput out.txt -PassThru -NoNewWindow
-          '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | Out-File in.txt -Encoding utf8
-          '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | Out-File in.txt -Append -Encoding utf8
-          Start-Sleep -Seconds 5
-          Stop-Process -Id $proc.Id -Force
-          $out = Get-Content out.txt -Raw
-          if ($out -notmatch '"tools"') { throw "tools/list missing" }
-          Write-Host "smoke test OK"
+          import json, subprocess, sys
+          proc = subprocess.Popen(
+              [sys.executable, "-X", "utf8", "win_admin_mcp.py"],
+              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+              text=True, encoding="utf-8", errors="replace")
+          def call(mid, method):
+              proc.stdin.write(json.dumps(
+                  {"jsonrpc": "2.0", "id": mid, "method": method, "params": {}}) + "\n")
+              proc.stdin.flush()
+              return json.loads(proc.stdout.readline())
+          init = call(1, "initialize")
+          assert init["result"]["serverInfo"]["name"] == "win-admin-mcp", init
+          tools = call(2, "tools/list")
+          count = len(tools["result"]["tools"])
+          assert count == 33, count
+          proc.kill()
+          print(f"smoke test OK: {count} tools")
