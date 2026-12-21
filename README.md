@@ -4,6 +4,8 @@
 
 [![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-atomiksage-win-admin-mcp-0fe42aaa/badge.svg)](https://www.tensorblock.co/mcp/servers/github-atomiksage-win-admin-mcp-0fe42aaa)
 
+[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/atomiksage/win-admin-mcp)
+
 **MCP server that gives AI agents real system-administration powers on Windows.** Services, startup apps, hosts file, temp cleanup, duplicate finder, file hashes, DNS tests, processes and full PowerShell - all through the Model Context Protocol. Single Python file, **zero dependencies**, standard library only.
 
 Works with Claude Desktop, Cursor, and any MCP-compatible client.
