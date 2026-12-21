@@ -89,6 +89,10 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 - Destructive actions are conservative: `clean_temp` defaults to dry-run, `disable_startup` keeps a JSON backup, `kill_process` requires explicit PID/name.
 - Everything runs **locally** - no network calls, no telemetry.
 
+## Related projects
+
+- [net-admin-mcp](https://github.com/AtomikSage/net-admin-mcp) - sister MCP server for network diagnostics: ping, port scans, DNS benchmarks, speed test, SSL certs, traceroute, subnet discovery, WHOIS (24 tools, cross-platform).
+
 ---
 
 # win-admin-mcp - MCP-сервер для администрирования Windows
