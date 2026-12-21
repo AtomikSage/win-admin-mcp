@@ -15,17 +15,20 @@ Claude Desktop config (%APPDATA%\\Claude\\claude_desktop_config.json):
   }
 }
 """
+import base64
 import hashlib
 import json
 import os
 import platform
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.request
+import zlib
 
 try:
     import winreg
@@ -41,7 +44,7 @@ def require_windows():
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "win-admin-mcp"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.2.0"
 
 
 # --------------------------------------------------------------------------- #
@@ -568,9 +571,34 @@ def tool_open_ports(args):
     return text_result(f"Listening TCP-порты ({len(rows)}):\n" + "\n".join(lines))
 
 
+def _bgr_dib_to_png(buf, width, height, row_size):
+    """Кодирует top-down 24-битный BGR DIB-буфер в PNG (stdlib: zlib+struct)."""
+    stride = width * 3
+    raw = bytearray((stride + 1) * height)
+    pos = 0
+    for y in range(height):
+        row = bytes(buf[y * row_size: y * row_size + stride])
+        rgb = bytearray(stride)
+        rgb[0::3] = row[2::3]  # R <- B
+        rgb[1::3] = row[1::3]  # G
+        rgb[2::3] = row[0::3]  # B <- R
+        raw[pos] = 0  # filter type None
+        raw[pos + 1: pos + 1 + stride] = rgb
+        pos += stride + 1
+
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(raw), 6))
+            + chunk(b"IEND", b""))
+
+
 def tool_screenshot(args):
     require_windows()
-    """Скриншот всего экрана в BMP через ctypes (без зависимостей)."""
+    """Скриншот всего экрана в BMP-файл + PNG как MCP image content."""
     import ctypes
     from ctypes import wintypes
     path = args.get("path") or os.path.join(tempfile.gettempdir(), "win_admin_mcp_screen.bmp")
@@ -602,7 +630,7 @@ def tool_screenshot(args):
     bih.biCompression = 0
     row_size = (width * 3 + 3) & ~3
     size = row_size * height
-    buf = (ctypes.c_byte * size)()
+    buf = (ctypes.c_ubyte * size)()
     gdi32.GetDIBits(hdc, hbmp, 0, height, buf, ctypes.byref(bih), 0)
     gdi32.DeleteObject(hbmp)
     gdi32.DeleteDC(hdc)
@@ -614,7 +642,14 @@ def tool_screenshot(args):
         fh.write((54).to_bytes(4, "little"))
         fh.write(bytes(bih))
         fh.write(bytes(buf))
-    return text_result(f"Скриншот сохранён: {path} ({width}x{height}, {size // 1024} КБ)")
+    png = _bgr_dib_to_png(buf, width, height, row_size)
+    meta = (f"Скриншот сохранён: {path} ({width}x{height}, BMP {size // 1024} КБ). "
+            f"Также возвращён как image content (PNG, {len(png) // 1024} КБ) — "
+            f"клиенты с поддержкой картинок покажут его изображением.")
+    return {"content": [
+        {"type": "text", "text": meta},
+        {"type": "image", "data": base64.b64encode(png).decode("ascii"),
+         "mimeType": "image/png"}]}
 
 
 def tool_clipboard_get(args=None):
@@ -1205,8 +1240,8 @@ TOOLS = [
          "hours": {"type": "number", "description": "look back this many hours (default 24)"}, "limit": {"type": "number", "description": "max events to return (default 15)"}}}},
     {"name": "open_ports", "description": "List all listening TCP ports with local address and owning process PID (netstat -ano), one line per entry. Use to find what occupies a specific port or audit which services are exposed; to then identify or terminate the owning process use list_processes / kill_process with the reported PID. Output mirrors netstat: address:port plus PID; on systems without netstat the tool reports the command failure instead of crashing.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "screenshot", "description": "Capture a full-screen screenshot of the primary monitor and save it as a BMP file (pure ctypes WinAPI, no dependencies). Optional 'path' sets the output file, default is %TEMP%/win_admin_mcp_screen.bmp. Returns the saved file path, resolution and size. Use when the user asks to see or check their screen.",
-     "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "absolute file path"}}}},
+    {"name": "screenshot", "description": "Capture a full-screen screenshot of the primary monitor (pure ctypes WinAPI, no dependencies). Saves it as a BMP file - optional 'path' sets the output file, default is %TEMP%/win_admin_mcp_screen.bmp - AND returns the image inline as MCP image content (base64 PNG, mimeType image/png) so clients with image support can display the screenshot directly; text-only clients still see the metadata block. Use when the user asks to see or check their screen. Output: a text block with the saved file path, resolution and sizes, followed by an image content block; errors only on non-Windows systems or display access failure.",
+     "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "absolute output path for the BMP file (default %TEMP%/win_admin_mcp_screen.bmp)"}}}},
     {"name": "clipboard_get", "description": "Read the current text content of the Windows clipboard (up to 4000 characters). Read counterpart of clipboard_set. Returns a message when the clipboard is empty or holds non-text data (files, images); retries briefly if the clipboard is momentarily locked.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "clipboard_set", "description": "Copy the given text to the Windows clipboard so the user can paste it anywhere (Ctrl+V). Write counterpart of clipboard_get. Returns a confirmation with the character count; errors if the clipboard is locked by another application.",
