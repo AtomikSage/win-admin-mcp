@@ -6,6 +6,11 @@
 
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/atomiksage/win-admin-mcp)
 
+[![CI](https://github.com/AtomikSage/win-admin-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/AtomikSage/win-admin-mcp/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org)
+[![Platform](https://img.shields.io/badge/platform-Windows-lightgrey.svg)](https://github.com/AtomikSage/win-admin-mcp)
+
 **MCP server that gives AI agents real system-administration powers on Windows.** Services, startup apps, hosts file, temp cleanup, duplicate finder, file hashes, DNS tests, processes and full PowerShell - all through the Model Context Protocol. Single Python file, **zero dependencies**, standard library only.
 
 Works with Claude Desktop, Cursor, and any MCP-compatible client.
