@@ -44,7 +44,7 @@ def require_windows():
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "win-admin-mcp"
-SERVER_VERSION = "1.3.0"
+SERVER_VERSION = "2.0.0"
 
 
 # --------------------------------------------------------------------------- #
@@ -86,7 +86,7 @@ def err_result(text):
 # --------------------------------------------------------------------------- #
 #  tools implementation
 # --------------------------------------------------------------------------- #
-def tool_system_info(args=None):
+def tool_get_system_info(args=None):
     ram = ""
     try:
         import ctypes
@@ -493,7 +493,7 @@ def tool_hash_file(args):
     return text_result(f"{algo}({os.path.basename(path)}) = {h.hexdigest()}")
 
 
-def tool_dns_test(args=None):
+def tool_test_dns(args=None):
     require_windows()
     import threading
     providers = [("Cloudflare", "1.1.1.1"), ("Google", "8.8.8.8"),
@@ -540,21 +540,34 @@ def tool_run_powershell(args):
     return text_result(f"[exit {code}]\n{result[:8000]}")
 
 
-def tool_disk_usage(args=None):
+def _drive_usage(root):
+    """(total, free) bytes for a drive root like 'C:\\' via WinAPI (stdlib only)."""
+    import ctypes
+    total = ctypes.c_uint64(0)
+    free = ctypes.c_uint64(0)
+    if not ctypes.windll.kernel32.GetDiskFreeSpaceExW(
+            root, None, ctypes.byref(total), ctypes.byref(free)):
+        raise OSError(root)
+    return total.value, free.value
+
+
+def tool_get_disk_usage(args=None):
     lines = [f"{'Диск':4} {'Всего':>10} {'Свободно':>10} {'Занято':>7}"]
     for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ":
         root = letter + ":\\"
         try:
-            usage = shutil.disk_usage(root)
+            total, free = _drive_usage(root)
         except OSError:
             continue
-        pct = (usage.total - usage.free) / usage.total * 100
+        if not total:
+            continue
+        pct = (total - free) / total * 100
         bar = "#" * int(pct // 10) + "-" * (10 - int(pct // 10))
-        lines.append(f"{root:4} {usage.total // (1024**3):>8} GB {usage.free // (1024**3):>8} GB [{bar}] {pct:.0f}%")
+        lines.append(f"{root:4} {total // (1024**3):>8} GB {free // (1024**3):>8} GB [{bar}] {pct:.0f}%")
     return text_result("\n".join(lines))
 
 
-def tool_network_info(args=None):
+def tool_get_network_info(args=None):
     lines = ["=== Адаптеры и IP ==="]
     try:
         for iface, addrs in socket.getaddrinfo(socket.gethostname(), None):
@@ -566,7 +579,7 @@ def tool_network_info(args=None):
     return text_result("\n".join(lines)[:6000])
 
 
-def tool_wifi_scan(args=None):
+def tool_scan_wifi(args=None):
     require_windows()
     out, err, code = run_hidden(["netsh", "wlan", "show", "networks", "mode=bssid"], timeout=20)
     if code != 0 or not out.strip():
@@ -574,7 +587,7 @@ def tool_wifi_scan(args=None):
     return text_result(out.strip()[:6000])
 
 
-def tool_installed_programs(args):
+def tool_list_installed_programs(args):
     require_windows()
     name_filter = (args.get("filter") or "").lower()
     limit = int(args.get("limit", 50))
@@ -619,7 +632,7 @@ def tool_installed_programs(args):
     return text_result(f"Найдено: {len(found)}\n" + "\n".join(lines))
 
 
-def tool_recent_errors(args):
+def tool_list_recent_errors(args):
     require_windows()
     hours = int(args.get("hours", 24))
     limit = int(args.get("limit", 15))
@@ -637,7 +650,7 @@ def tool_recent_errors(args):
     return text_result("\n".join(lines) if lines else "Ошибок за период не найдено.")
 
 
-def tool_open_ports(args):
+def tool_list_open_ports(args):
     require_windows()
     out, _, _ = run_hidden(["netstat", "-ano", "-p", "tcp"], timeout=30)
     rows = []
@@ -676,7 +689,7 @@ def _bgr_dib_to_png(buf, width, height, row_size):
             + chunk(b"IEND", b""))
 
 
-def tool_screenshot(args):
+def tool_take_screenshot(args):
     require_windows()
     """Скриншот всего экрана в BMP-файл + PNG как MCP image content."""
     import ctypes
@@ -732,7 +745,7 @@ def tool_screenshot(args):
          "mimeType": "image/png"}]}
 
 
-def tool_clipboard_get(args=None):
+def tool_get_clipboard(args=None):
     require_windows()
     import ctypes
     user32 = ctypes.windll.user32
@@ -762,7 +775,7 @@ def tool_clipboard_get(args=None):
         user32.CloseClipboard()
 
 
-def tool_clipboard_set(args):
+def tool_set_clipboard(args):
     require_windows()
     import ctypes
     from ctypes import wintypes
@@ -866,7 +879,7 @@ def tool_find_files(args):
     return text_result(f"Найдено {len(found)}:\n" + "\n".join(found))
 
 
-def tool_scheduled_tasks(args):
+def tool_task_action(args):
     require_windows()
     action = (args.get("action") or "list").lower()
     if action == "list":
@@ -901,7 +914,7 @@ def tool_scheduled_tasks(args):
     return text_result(f"action={action} для «{name}» выполнен\n{result}")
 
 
-def tool_battery_status(args=None):
+def tool_get_battery_status(args=None):
     require_windows()
     try:
         data = ps_json("Get-CimInstance Win32_Battery | Select-Object Name, EstimatedChargeRemaining, BatteryStatus | ConvertTo-Json -Compress")
@@ -921,7 +934,7 @@ def tool_set_dns(args):
     primary = args.get("primary", "")
     secondary = args.get("secondary", "")
     if not adapter or not primary:
-        return err_result("Нужны adapter (имя из network_info) и primary DNS")
+        return err_result("Нужны adapter (имя из get_network_info) и primary DNS")
     out, err, code = run_hidden(
         ["netsh", "interface", "ip", "set", "dns", f"name={adapter}", "static", primary], timeout=20)
     result = out.strip() or err.strip()
@@ -943,7 +956,7 @@ def tool_flush_dns(args=None):
 SKIP_DIRS = ("node_modules", ".git", "$recycle.bin", "windows", "appdata", "system volume information")
 
 
-def tool_disk_health(args=None):
+def tool_get_disk_health(args=None):
     require_windows()
     out, err, code = run_hidden(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command",
@@ -954,7 +967,7 @@ def tool_disk_health(args=None):
     return text_result(out.strip())
 
 
-def tool_gpu_info(args=None):
+def tool_get_gpu_info(args=None):
     require_windows()
     out, err, code = run_hidden(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command",
@@ -965,7 +978,7 @@ def tool_gpu_info(args=None):
     return text_result(out.strip())
 
 
-def tool_cpu_load(args=None):
+def tool_get_cpu_load(args=None):
     require_windows()
     out, err, code = run_hidden(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command",
@@ -984,7 +997,7 @@ def tool_cpu_load(args=None):
     return text_result(out.strip())
 
 
-def tool_windows_updates(args=None):
+def tool_list_windows_updates(args=None):
     require_windows()
     out1, _, _ = run_hidden(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command",
@@ -1004,7 +1017,7 @@ def tool_windows_updates(args=None):
                        "\n\n=== Ожидающие установки ===\n" + out2.strip())
 
 
-def tool_speed_test(args=None):
+def tool_test_speed(args=None):
     mb = int((args or {}).get("mb", 25))
     mb = max(5, min(mb, 200))
     url = f"https://speed.cloudflare.com/__down?bytes={mb * 1024 * 1024}"
@@ -1027,7 +1040,7 @@ def tool_speed_test(args=None):
     return text_result(f"Скачано: {got / (1024**2):.1f} MB за {dt:.1f} с\nСкорость: {mbps:.1f} Мбит/с (download)")
 
 
-def tool_public_ip(args=None):
+def tool_get_public_ip(args=None):
     d = None
     errors = []
     for url in ("https://ipinfo.io/json", "https://ifconfig.me/all.json"):
@@ -1054,7 +1067,7 @@ def tool_public_ip(args=None):
     return text_result("\n".join(lines))
 
 
-def tool_port_check(args):
+def tool_check_port(args):
     host = args.get("host", "").strip()
     port = int(args.get("port", 0))
     if not host or not port:
@@ -1071,7 +1084,7 @@ def tool_port_check(args):
         return text_result(f"{host}:{port} — закрыт ({e})")
 
 
-def tool_wifi_passwords(args=None):
+def tool_get_wifi_passwords(args=None):
     require_windows()
     out, err, code = run_hidden(["netsh", "wlan", "show", "profiles"], timeout=20)
     if code != 0:
@@ -1099,7 +1112,7 @@ def tool_wifi_passwords(args=None):
     return text_result("\n".join(lines))
 
 
-def tool_large_files(args):
+def tool_find_large_files(args):
     folder = args.get("path", "")
     if not os.path.isdir(folder):
         return err_result(f"Папка не найдена: {folder}")
@@ -1130,7 +1143,7 @@ def tool_large_files(args):
     return text_result("\n".join(lines))
 
 
-def tool_folder_size(args):
+def tool_get_folder_size(args):
     folder = args.get("path", "")
     if not os.path.isdir(folder):
         return err_result(f"Папка не найдена: {folder}")
@@ -1167,7 +1180,7 @@ def tool_folder_size(args):
     return text_result("\n".join(lines))
 
 
-def tool_env_vars(args):
+def tool_list_env_vars(args):
     require_windows()
     action = args.get("action", "get")
     name = args.get("name", "").strip()
@@ -1190,7 +1203,7 @@ def tool_env_vars(args):
     return text_result(f"Переменная {name} установлена (user scope, действует в новых процессах)")
 
 
-def tool_startup_impact(args=None):
+def tool_get_startup_impact(args=None):
     require_windows()
     entries = []
     for spot_name, hive, path in REG_SPOTS:
@@ -1237,45 +1250,45 @@ def tool_startup_impact(args=None):
 #  tools schema
 # --------------------------------------------------------------------------- #
 TOOLS = [
-    {"name": "disk_health", "description": "Show SMART-style health status of physical drives: name, media type (SSD/HDD), bus, health and operational status, capacity. Uses Get-PhysicalDisk. Use when the user suspects disk problems or asks about drive health; for free space use disk_usage instead. Output: a table, one row per physical disk.",
+    {"name": "get_disk_health", "description": "Show SMART-style health status of physical drives: name, media type (SSD/HDD), bus, health and operational status, capacity. Uses Get-PhysicalDisk. Use when the user suspects disk problems or asks about drive health; for free space use get_disk_usage instead. Output: a table, one row per physical disk.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "gpu_info", "description": "Show graphics adapter details: name, driver version, video memory, current resolution mode and status (Win32_VideoController). Use when the user asks about their GPU or graphics driver; for CPU/RAM use system_info or cpu_load. Output: a property list per adapter.",
+    {"name": "get_gpu_info", "description": "Show graphics adapter details: name, driver version, video memory, current resolution mode and status (Win32_VideoController). Use when the user asks about their GPU or graphics driver; for CPU/RAM use get_system_info or get_cpu_load. Output: a property list per adapter.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "cpu_load", "description": "Live load snapshot: current CPU usage percent, RAM used/total, and the top-5 processes by accumulated CPU time. Use when the PC feels slow right now and the user asks what is loading the machine; for a full process inventory use list_processes. Output: metrics plus a small table.",
+    {"name": "get_cpu_load", "description": "Live load snapshot: current CPU usage percent, RAM used/total, and the top-5 processes by accumulated CPU time. Use when the PC feels slow right now and the user asks what is loading the machine; for a full process inventory use list_processes. Output: metrics plus a small table.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "windows_updates", "description": "Show Windows Update status: the 10 most recently installed hotfixes and the list of pending updates (via the WU COM API, may take up to a minute). Use when the user asks about system updates or missing patches. Output: two sections - installed and pending titles.",
+    {"name": "list_windows_updates", "description": "Show Windows Update status: the 10 most recently installed hotfixes and the list of pending updates (via the WU COM API, may take up to a minute). Use when the user asks about system updates or missing patches. Output: two sections - installed and pending titles.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "speed_test", "description": "Measure real download speed by fetching a test file from Cloudflare's edge (default 25 MB, adjustable via 'mb', capped at 200 MB). Reports downloaded size, elapsed time and Mbps. Use when the user complains about slow internet; for DNS latency comparison use dns_test, for connectivity use ping_host.",
+    {"name": "test_speed", "description": "Measure real download speed by fetching a test file from Cloudflare's edge (default 25 MB, adjustable via 'mb', capped at 200 MB). Reports downloaded size, elapsed time and Mbps. Use when the user complains about slow internet; for DNS latency comparison use test_dns, for connectivity use ping_host.",
      "inputSchema": {"type": "object", "properties": {
          "mb": {"type": "number", "description": "test file size in MB (default 25, max 200)"}}}},
-    {"name": "public_ip", "description": "Show the machine's public IP address, ISP/organization, approximate location and hostname (ipinfo.io). Use when the user asks for their external IP; for local adapter addresses use network_info. Output: four labelled lines.",
+    {"name": "get_public_ip", "description": "Show the machine's public IP address, ISP/organization, approximate location and hostname (ipinfo.io). Use when the user asks for their external IP; for local adapter addresses use get_network_info. Output: four labelled lines.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "port_check", "description": "Check whether a TCP port on a remote (or local) host is open by attempting a socket connection. Reports open/closed/timeout with connect latency in ms. Example: host='192.168.1.1', port=445. Use to verify a server is reachable; for listening ports on THIS machine use open_ports instead.",
+    {"name": "check_port", "description": "Check whether a TCP port on a remote (or local) host is open by attempting a socket connection. Reports open/closed/timeout with connect latency in ms. Example: host='192.168.1.1', port=445. Use to verify a server is reachable; for listening ports on THIS machine use list_open_ports instead.",
      "inputSchema": {"type": "object", "properties": {
          "host": {"type": "string", "description": "IP or hostname to connect to"},
          "port": {"type": "number", "description": "TCP port number, e.g. 3389"},
          "timeout": {"type": "number", "description": "seconds to wait (default 5)"}},
          "required": ["host", "port"]}},
-    {"name": "wifi_passwords", "description": "Recover saved Wi-Fi network passwords from Windows profiles (netsh wlan show profile ... key=clear). Lists every saved SSID with its auth type and stored password. Use when the user forgot their Wi-Fi password. Sensitive: show results only to the machine owner.",
+    {"name": "get_wifi_passwords", "description": "Recover saved Wi-Fi network passwords from Windows profiles (netsh wlan show profile ... key=clear). Lists every saved SSID with its auth type and stored password. Use when the user forgot their Wi-Fi password. Sensitive: show results only to the machine owner.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "large_files", "description": "Find the biggest files in a folder tree: walks recursively (skipping junk folders, 30s deadline) and returns the top files at or above min_size_mb, largest first. Use to hunt what is eating disk space; for per-folder totals use folder_size, for identical content use find_duplicates. Output: size plus absolute path per line.",
+    {"name": "find_large_files", "description": "Find the biggest files in a folder tree: walks recursively (skipping junk folders, 30s deadline) and returns the top files at or above min_size_mb, largest first. Use to hunt what is eating disk space; for per-folder totals use get_folder_size, for identical content use find_duplicates. Output: size plus absolute path per line.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "folder to scan, e.g. C:/Users/ivan"},
          "min_size_mb": {"type": "number", "description": "only files at least this big (default 100 MB)"},
          "limit": {"type": "number", "description": "max files to return (default 20)"}},
          "required": ["path"]}},
-    {"name": "folder_size", "description": "Show the total size of every subfolder inside a folder, sorted descending (up to 30 rows, 60s deadline). Use to find which directory consumes disk space, then drill into the biggest one; for individual big files use large_files. Output: size plus folder name per line with a grand total.",
+    {"name": "get_folder_size", "description": "Show the total size of every subfolder inside a folder, sorted descending (up to 30 rows, 60s deadline). Use to find which directory consumes disk space, then drill into the biggest one; for individual big files use find_large_files. Output: size plus folder name per line with a grand total.",
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "parent folder to measure, e.g. C:/Users/ivan"}},
          "required": ["path"]}},
-    {"name": "env_vars", "description": "Get or set Windows environment variables. action='get' (default) lists variables, optionally filtered by 'name' substring (up to 100 rows). action='set' writes a user-scope variable via setx (requires 'name' and 'value') and affects new processes only. Use for PATH/JAVA_HOME style questions.",
+    {"name": "list_env_vars", "description": "Get or set Windows environment variables. action='get' (default) lists variables, optionally filtered by 'name' substring (up to 100 rows). action='set' writes a user-scope variable via setx (requires 'name' and 'value') and affects new processes only. Use for PATH/JAVA_HOME style questions.",
      "inputSchema": {"type": "object", "properties": {
          "action": {"type": "string", "enum": ["get", "set"], "description": "get (default) or set"},
          "name": {"type": "string", "description": "variable name; filter for get, target for set"},
          "value": {"type": "string", "description": "value to write (required for set)"}}}},
-    {"name": "startup_impact", "description": "Rank autostart entries by on-disk file size to spot heavy programs slowing the boot: registry Run keys plus the Startup folder, largest first. Unlike list_startup (plain inventory), this adds per-entry file size. Use disable_startup with the shown name to remove an entry.",
+    {"name": "get_startup_impact", "description": "Rank autostart entries by on-disk file size to spot heavy programs slowing the boot: registry Run keys plus the Startup folder, largest first. Unlike list_startup (plain inventory), this adds per-entry file size. Use disable_startup with the shown name to remove an entry.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "system_info", "description": "Get system information: OS version, CPU model and core count, total/free RAM, last boot time. Use when the user asks what computer or hardware they have.",
+    {"name": "get_system_info", "description": "Get system information: OS version, CPU model and core count, total/free RAM, last boot time. Use when the user asks what computer or hardware they have.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "list_processes", "description": "List running Windows processes with PID and memory usage. Optional name filter. Use when the user asks what is running, what eats RAM, or before killing a process.",
      "inputSchema": {"type": "object", "properties": {
@@ -1327,31 +1340,31 @@ TOOLS = [
          "path": {"type": "string", "description": "absolute file path"},
          "algorithm": {"type": "string", "enum": ["md5", "sha1", "sha256", "sha512"], "description": "hash algorithm, default sha256"}},
          "required": ["path"]}},
-    {"name": "dns_test", "description": "Measure DNS lookup latency of major public resolvers (Cloudflare 1.1.1.1, Google 8.8.8.8, Quad9, AdGuard) in parallel threads and rank them fastest to slowest. Use when the user asks which DNS to pick; to actually apply a server to an adapter use set_dns, and for a plain reachability check of one host use ping_host. Output: one 'provider (IP): N ms' line per resolver; unreachable providers are marked with an error line instead of failing the tool.",
+    {"name": "test_dns", "description": "Measure DNS lookup latency of major public resolvers (Cloudflare 1.1.1.1, Google 8.8.8.8, Quad9, AdGuard) in parallel threads and rank them fastest to slowest. Use when the user asks which DNS to pick; to actually apply a server to an adapter use set_dns, and for a plain reachability check of one host use ping_host. Output: one 'provider (IP): N ms' line per resolver; unreachable providers are marked with an error line instead of failing the tool.",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "run_powershell", "description": "Run an arbitrary PowerShell command and return its stdout/stderr and exit code. Powerful escape hatch for any Windows administration task not covered by other tools. Use carefully; confirm destructive commands with the user.",
      "inputSchema": {"type": "object", "properties": {
          "command": {"type": "string", "description": "PowerShell command line, e.g. Get-Date"}, "timeout": {"type": "number", "description": "max seconds to wait (default 30)"}},
          "required": ["command"]}},
-    {"name": "disk_usage", "description": "Show total, free and used space with a usage bar for every drive letter (C:, D:, ...). Use when the user asks about disk space or which disk is full.",
+    {"name": "get_disk_usage", "description": "Show total, free and used space with a usage bar for every drive letter (C:, D:, ...). Use when the user asks about disk space or which disk is full.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "network_info", "description": "Show network adapters with IPv4/IPv6 addresses, subnet masks, gateways and DNS servers (ipconfig). Use for local network configuration questions.",
+    {"name": "get_network_info", "description": "Show network adapters with IPv4/IPv6 addresses, subnet masks, gateways and DNS servers (ipconfig). Use for local network configuration questions.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "wifi_scan", "description": "Scan nearby Wi-Fi networks and report SSID, signal strength, channel, band and authentication per BSSID (netsh wlan show networks mode=bssid). Use for wireless environment audits and channel planning; for adapter configuration use network_info instead. Requires a Wi-Fi adapter - returns a clear error on desktops without one. Output mirrors the netsh layout, one block per network.",
+    {"name": "scan_wifi", "description": "Scan nearby Wi-Fi networks and report SSID, signal strength, channel, band and authentication per BSSID (netsh wlan show networks mode=bssid). Use for wireless environment audits and channel planning; for adapter configuration use get_network_info instead. Requires a Wi-Fi adapter - returns a clear error on desktops without one. Output mirrors the netsh layout, one block per network.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "installed_programs", "description": "List installed programs with name and version from the Windows registry uninstall keys (HKLM + HKCU, both 32/64-bit views). Optional 'filter' matches a name substring; 'limit' caps the list (default 50, extra entries are silently truncated, raise it to see more). Output: one 'name - version' line per program; empty result yields a not-found message. Read-only inventory tool - it cannot uninstall anything; use run_powershell for that. Compare with list_processes (running processes, not installed software).",
+    {"name": "list_installed_programs", "description": "List installed programs with name and version from the Windows registry uninstall keys (HKLM + HKCU, both 32/64-bit views). Optional 'filter' matches a name substring; 'limit' caps the list (default 50, extra entries are silently truncated, raise it to see more). Output: one 'name - version' line per program; empty result yields a not-found message. Read-only inventory tool - it cannot uninstall anything; use run_powershell for that. Compare with list_processes (running processes, not installed software).",
      "inputSchema": {"type": "object", "properties": {
          "filter": {"type": "string", "description": "substring to match against program names"}, "limit": {"type": "number", "description": "max entries to return (default 50)"}}}},
-    {"name": "recent_errors", "description": "Read recent error-level entries from Windows event logs (System and Application) with timestamp, provider name and message. Use for troubleshooting crashes, failed services and driver issues. Example: 'hours'=24, 'limit'=10 returns the 10 newest errors from the last day. Output: one line per event, e.g. [time] Provider (ID): message.",
+    {"name": "list_recent_errors", "description": "Read recent error-level entries from Windows event logs (System and Application) with timestamp, provider name and message. Use for troubleshooting crashes, failed services and driver issues. Example: 'hours'=24, 'limit'=10 returns the 10 newest errors from the last day. Output: one line per event, e.g. [time] Provider (ID): message.",
      "inputSchema": {"type": "object", "properties": {
          "hours": {"type": "number", "description": "look back this many hours (default 24)"}, "limit": {"type": "number", "description": "max events to return (default 15)"}}}},
-    {"name": "open_ports", "description": "List all listening TCP ports with local address and owning process PID (netstat -ano), one line per entry. Use to find what occupies a specific port or audit which services are exposed; to then identify or terminate the owning process use list_processes / kill_process with the reported PID. Output mirrors netstat: address:port plus PID; on systems without netstat the tool reports the command failure instead of crashing.",
+    {"name": "list_open_ports", "description": "List all listening TCP ports with local address and owning process PID (netstat -ano), one line per entry. Use to find what occupies a specific port or audit which services are exposed; to then identify or terminate the owning process use list_processes / kill_process with the reported PID. Output mirrors netstat: address:port plus PID; on systems without netstat the tool reports the command failure instead of crashing.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "screenshot", "description": "Capture a full-screen screenshot of the primary monitor (pure ctypes WinAPI, no dependencies). Saves it as a BMP file - optional 'path' sets the output file, default is %TEMP%/win_admin_mcp_screen.bmp - AND returns the image inline as MCP image content (base64 PNG, mimeType image/png) so clients with image support can display the screenshot directly; text-only clients still see the metadata block. Use when the user asks to see or check their screen. Output: a text block with the saved file path, resolution and sizes, followed by an image content block; errors only on non-Windows systems or display access failure.",
+    {"name": "take_screenshot", "description": "Capture the entire primary monitor (pure ctypes WinAPI, no dependencies). Saves the shot as a BMP file - optional 'path' sets the output file, default is %TEMP%/win_admin_mcp_screen.bmp - AND returns the image inline as MCP image content (base64 PNG, mimeType image/png) so clients with image support can display it directly; text-only clients still see the metadata block. Use when the user asks to see or check their screen. Output: a text block with the saved file path, resolution and sizes, followed by an image content block; errors only on non-Windows systems or display access failure.",
      "inputSchema": {"type": "object", "properties": {"path": {"type": "string", "description": "absolute output path for the BMP file (default %TEMP%/win_admin_mcp_screen.bmp)"}}}},
-    {"name": "clipboard_get", "description": "Read the current text content of the Windows clipboard (up to 4000 characters). Read counterpart of clipboard_set. Returns a message when the clipboard is empty or holds non-text data (files, images); retries briefly if the clipboard is momentarily locked.",
+    {"name": "get_clipboard", "description": "Read the current text content of the Windows clipboard (up to 4000 characters). Read counterpart of set_clipboard. Returns a message when the clipboard is empty or holds non-text data (files, images); retries briefly if the clipboard is momentarily locked.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "clipboard_set", "description": "Copy the given text to the Windows clipboard so the user can paste it anywhere (Ctrl+V). Write counterpart of clipboard_get. Returns a confirmation with the character count; errors if the clipboard is locked by another application.",
+    {"name": "set_clipboard", "description": "Copy the given text to the Windows clipboard so the user can paste it anywhere (Ctrl+V). Write counterpart of get_clipboard. Returns a confirmation with the character count; errors if the clipboard is locked by another application.",
      "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "description": "text to place on the clipboard"}}, "required": ["text"]}},
     {"name": "lock_workstation", "description": "Lock the Windows workstation immediately (like Win+L). The user will need to sign in again.",
      "inputSchema": {"type": "object", "properties": {}}},
@@ -1360,7 +1373,7 @@ TOOLS = [
          "seconds": {"type": "number", "description": "delay before power action (default 60)"}, "restart": {"type": "boolean", "description": "true = restart, false = power off"}}}},
     {"name": "cancel_shutdown", "description": "Cancel a pending shutdown or restart scheduled with shutdown_pc (shutdown /a).",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "ping_host", "description": "Ping a host (IP or domain) using the system ping command and return per-reply latency plus min/avg/max statistics and packet loss. Use for one-off connectivity checks; for comparing DNS providers use dns_test instead. 'count' sets packets sent (default 4). Example: host='1.1.1.1'. Output mirrors the Windows ping summary.",
+    {"name": "ping_host", "description": "Ping a host (IP or domain) using the system ping command and return per-reply latency plus min/avg/max statistics and packet loss. Use for one-off connectivity checks; for comparing DNS providers use test_dns instead. 'count' sets packets sent (default 4). Example: host='1.1.1.1'. Output mirrors the Windows ping summary.",
      "inputSchema": {"type": "object", "properties": {
          "host": {"type": "string", "description": "IP or domain, e.g. 8.8.8.8 or google.com"}, "count": {"type": "number", "description": "number of echo requests (default 4)"}}, "required": ["host"]}},
     {"name": "wake_on_lan", "description": "Send a Wake-on-LAN magic packet to a MAC address to power on a sleeping PC on the network. Optional broadcast address and port (default 9).",
@@ -1371,16 +1384,16 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "folder to search in"}, "pattern": {"type": "string", "description": "wildcard like *.log or report*.docx (default *)"}, "limit": {"type": "number", "description": "max files to return (default 50)"}},
          "required": ["path"]}},
-    {"name": "scheduled_tasks", "description": "Manage Windows Task Scheduler entries (schtasks). action='list' (default) lists tasks with name and next run time - optional 'filter' narrows by name substring, e.g. 'Google'; use it to audit background activity, updaters and telemetry tasks. The other actions MUTATE task state and require 'name' (exact task name from the list): 'run' starts a task now (schtasks /Run), 'end' stops a running task (schtasks /End), 'enable'/'disable' toggle a task (schtasks /Change /ENABLE|/DISABLE). Use 'run' to trigger a maintenance task on demand, 'disable' for telemetry the user asked to silence - confirm with the user first. Output: for list - one 'name - next run time' line per task; for mutations - the schtasks confirmation, or a clear error with the exit code when the task name does not exist or rights are insufficient.",
+    {"name": "task_action", "description": "Manage Windows Task Scheduler entries (schtasks). action='list' (default) lists tasks with name and next run time - optional 'filter' narrows by name substring, e.g. 'Google'; use it to audit background activity, updaters and telemetry tasks. The other actions MUTATE task state and require 'name' (exact task name from the list): 'run' starts a task now (schtasks /Run), 'end' stops a running task (schtasks /End), 'enable'/'disable' toggle a task (schtasks /Change /ENABLE|/DISABLE). Use 'run' to trigger a maintenance task on demand, 'disable' for telemetry the user asked to silence - confirm with the user first. Output: for list - one 'name - next run time' line per task; for mutations - the schtasks confirmation, or a clear error with the exit code when the task name does not exist or rights are insufficient.",
      "inputSchema": {"type": "object", "properties": {
          "action": {"type": "string", "enum": ["list", "run", "end", "enable", "disable"], "description": "list (default, read-only) or a mutating action: run/end/enable/disable"},
          "name": {"type": "string", "description": "exact task name from action=list, required for run/end/enable/disable"},
          "filter": {"type": "string", "description": "substring filter for action=list, case-insensitive"}}}},
-    {"name": "battery_status", "description": "Show battery charge percentage and status (charging/on battery) for laptops. Reports when no battery is present (desktop PCs).",
+    {"name": "get_battery_status", "description": "Show battery charge percentage and status (charging/on battery) for laptops. Reports when no battery is present (desktop PCs).",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "set_dns", "description": "Set primary (and optional secondary) DNS server on a network adapter by its name from network_info, then flush the DNS cache. Requires administrator rights.",
+    {"name": "set_dns", "description": "Set primary (and optional secondary) DNS server on a network adapter by its name from get_network_info, then flush the DNS cache. Requires administrator rights.",
      "inputSchema": {"type": "object", "properties": {
-         "adapter": {"type": "string", "description": "adapter name from network_info, e.g. Ethernet"}, "primary": {"type": "string", "description": "primary DNS IP, e.g. 1.1.1.1"}, "secondary": {"type": "string", "description": "optional secondary DNS IP, e.g. 1.0.0.1"}},
+         "adapter": {"type": "string", "description": "adapter name from get_network_info, e.g. Ethernet"}, "primary": {"type": "string", "description": "primary DNS IP, e.g. 1.1.1.1"}, "secondary": {"type": "string", "description": "optional secondary DNS IP, e.g. 1.0.0.1"}},
          "required": ["adapter", "primary"]}},
     {"name": "flush_dns", "description": "Flush the Windows DNS resolver cache (ipconfig /flushdns). Use after changing hosts entries or DNS servers, or when sites resolve incorrectly.",
      "inputSchema": {"type": "object", "properties": {}}},
@@ -1388,19 +1401,19 @@ TOOLS = [
 
 # MCP annotations: помогают клиенту понять безопасность инструментов
 _ANNOTATIONS = {
-    "disk_health": {"readOnlyHint": True, "destructiveHint": False},
-    "gpu_info": {"readOnlyHint": True, "destructiveHint": False},
-    "cpu_load": {"readOnlyHint": True, "destructiveHint": False},
-    "windows_updates": {"readOnlyHint": True, "destructiveHint": False},
-    "speed_test": {"readOnlyHint": True, "destructiveHint": False},
-    "public_ip": {"readOnlyHint": True, "destructiveHint": False},
-    "port_check": {"readOnlyHint": True, "destructiveHint": False},
-    "wifi_passwords": {"readOnlyHint": True, "destructiveHint": False},
-    "large_files": {"readOnlyHint": True, "destructiveHint": False},
-    "folder_size": {"readOnlyHint": True, "destructiveHint": False},
-    "env_vars": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
-    "startup_impact": {"readOnlyHint": True, "destructiveHint": False},
-    "system_info": {"readOnlyHint": True, "destructiveHint": False},
+    "get_disk_health": {"readOnlyHint": True, "destructiveHint": False},
+    "get_gpu_info": {"readOnlyHint": True, "destructiveHint": False},
+    "get_cpu_load": {"readOnlyHint": True, "destructiveHint": False},
+    "list_windows_updates": {"readOnlyHint": True, "destructiveHint": False},
+    "test_speed": {"readOnlyHint": True, "destructiveHint": False},
+    "get_public_ip": {"readOnlyHint": True, "destructiveHint": False},
+    "check_port": {"readOnlyHint": True, "destructiveHint": False},
+    "get_wifi_passwords": {"readOnlyHint": True, "destructiveHint": False},
+    "find_large_files": {"readOnlyHint": True, "destructiveHint": False},
+    "get_folder_size": {"readOnlyHint": True, "destructiveHint": False},
+    "list_env_vars": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+    "get_startup_impact": {"readOnlyHint": True, "destructiveHint": False},
+    "get_system_info": {"readOnlyHint": True, "destructiveHint": False},
     "list_processes": {"readOnlyHint": True, "destructiveHint": False},
     "kill_process": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
     "list_services": {"readOnlyHint": True, "destructiveHint": False},
@@ -1414,25 +1427,25 @@ _ANNOTATIONS = {
     "clean_temp": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
     "find_duplicates": {"readOnlyHint": True, "destructiveHint": False},
     "hash_file": {"readOnlyHint": True, "destructiveHint": False},
-    "dns_test": {"readOnlyHint": True, "destructiveHint": False},
+    "test_dns": {"readOnlyHint": True, "destructiveHint": False},
     "run_powershell": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True},
-    "disk_usage": {"readOnlyHint": True, "destructiveHint": False},
-    "network_info": {"readOnlyHint": True, "destructiveHint": False},
-    "wifi_scan": {"readOnlyHint": True, "destructiveHint": False},
-    "installed_programs": {"readOnlyHint": True, "destructiveHint": False},
-    "recent_errors": {"readOnlyHint": True, "destructiveHint": False},
-    "open_ports": {"readOnlyHint": True, "destructiveHint": False},
-    "screenshot": {"readOnlyHint": True, "destructiveHint": False},
-    "clipboard_get": {"readOnlyHint": True, "destructiveHint": False},
-    "clipboard_set": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+    "get_disk_usage": {"readOnlyHint": True, "destructiveHint": False},
+    "get_network_info": {"readOnlyHint": True, "destructiveHint": False},
+    "scan_wifi": {"readOnlyHint": True, "destructiveHint": False},
+    "list_installed_programs": {"readOnlyHint": True, "destructiveHint": False},
+    "list_recent_errors": {"readOnlyHint": True, "destructiveHint": False},
+    "list_open_ports": {"readOnlyHint": True, "destructiveHint": False},
+    "take_screenshot": {"readOnlyHint": True, "destructiveHint": False},
+    "get_clipboard": {"readOnlyHint": True, "destructiveHint": False},
+    "set_clipboard": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
     "lock_workstation": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
     "shutdown_pc": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
     "cancel_shutdown": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
     "ping_host": {"readOnlyHint": True, "destructiveHint": False},
     "wake_on_lan": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
     "find_files": {"readOnlyHint": True, "destructiveHint": False},
-    "scheduled_tasks": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
-    "battery_status": {"readOnlyHint": True, "destructiveHint": False},
+    "task_action": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
+    "get_battery_status": {"readOnlyHint": True, "destructiveHint": False},
     "set_dns": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
     "flush_dns": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
 }
@@ -1442,19 +1455,19 @@ for _tool in TOOLS:
         _tool["name"], {"readOnlyHint": True, "destructiveHint": False})
 
 HANDLERS = {
-    "disk_health": tool_disk_health,
-    "gpu_info": tool_gpu_info,
-    "cpu_load": tool_cpu_load,
-    "windows_updates": tool_windows_updates,
-    "speed_test": tool_speed_test,
-    "public_ip": tool_public_ip,
-    "port_check": tool_port_check,
-    "wifi_passwords": tool_wifi_passwords,
-    "large_files": tool_large_files,
-    "folder_size": tool_folder_size,
-    "env_vars": tool_env_vars,
-    "startup_impact": tool_startup_impact,
-    "system_info": tool_system_info,
+    "get_disk_health": tool_get_disk_health,
+    "get_gpu_info": tool_get_gpu_info,
+    "get_cpu_load": tool_get_cpu_load,
+    "list_windows_updates": tool_list_windows_updates,
+    "test_speed": tool_test_speed,
+    "get_public_ip": tool_get_public_ip,
+    "check_port": tool_check_port,
+    "get_wifi_passwords": tool_get_wifi_passwords,
+    "find_large_files": tool_find_large_files,
+    "get_folder_size": tool_get_folder_size,
+    "list_env_vars": tool_list_env_vars,
+    "get_startup_impact": tool_get_startup_impact,
+    "get_system_info": tool_get_system_info,
     "list_processes": tool_list_processes,
     "kill_process": tool_kill_process,
     "list_services": tool_list_services,
@@ -1468,25 +1481,25 @@ HANDLERS = {
     "clean_temp": tool_clean_temp,
     "find_duplicates": tool_find_duplicates,
     "hash_file": tool_hash_file,
-    "dns_test": tool_dns_test,
+    "test_dns": tool_test_dns,
     "run_powershell": tool_run_powershell,
-    "disk_usage": tool_disk_usage,
-    "network_info": tool_network_info,
-    "wifi_scan": tool_wifi_scan,
-    "installed_programs": tool_installed_programs,
-    "recent_errors": tool_recent_errors,
-    "open_ports": tool_open_ports,
-    "screenshot": tool_screenshot,
-    "clipboard_get": tool_clipboard_get,
-    "clipboard_set": tool_clipboard_set,
+    "get_disk_usage": tool_get_disk_usage,
+    "get_network_info": tool_get_network_info,
+    "scan_wifi": tool_scan_wifi,
+    "list_installed_programs": tool_list_installed_programs,
+    "list_recent_errors": tool_list_recent_errors,
+    "list_open_ports": tool_list_open_ports,
+    "take_screenshot": tool_take_screenshot,
+    "get_clipboard": tool_get_clipboard,
+    "set_clipboard": tool_set_clipboard,
     "lock_workstation": tool_lock_workstation,
     "shutdown_pc": tool_shutdown_pc,
     "cancel_shutdown": tool_cancel_shutdown,
     "ping_host": tool_ping_host,
     "wake_on_lan": tool_wake_on_lan,
     "find_files": tool_find_files,
-    "scheduled_tasks": tool_scheduled_tasks,
-    "battery_status": tool_battery_status,
+    "task_action": tool_task_action,
+    "get_battery_status": tool_get_battery_status,
     "set_dns": tool_set_dns,
     "flush_dns": tool_flush_dns,
 }
