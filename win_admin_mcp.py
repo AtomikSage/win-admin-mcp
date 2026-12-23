@@ -44,19 +44,26 @@ def require_windows():
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "win-admin-mcp"
-SERVER_VERSION = "1.2.0"
+SERVER_VERSION = "1.3.0"
 
 
 # --------------------------------------------------------------------------- #
 #  helpers
 # --------------------------------------------------------------------------- #
+def _decode(data):
+    """Decode console output: UTF-8 if valid, else OEM (cp866 on Russian Windows)."""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("cp866", errors="replace")
+
+
 def run_hidden(args, timeout=60):
     """Run a console command without flashing a window; return stdout."""
     r = subprocess.run(
-        args, capture_output=True, text=True, timeout=timeout,
-        encoding="utf-8", errors="replace",
+        args, capture_output=True, timeout=timeout,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    return r.stdout, r.stderr, r.returncode
+    return _decode(r.stdout), _decode(r.stderr), r.returncode
 
 
 def ps_json(command, timeout=60):
@@ -244,6 +251,40 @@ def tool_disable_startup(args):
     return err_result(f"«{name}» не найдено в автозагрузке")
 
 
+def tool_enable_startup(args):
+    require_windows()
+    name = args.get("name", "")
+    if not name:
+        return err_result("Укажите name (точное имя из list_startup, секция «ОТКЛЮЧЕНО»)")
+    if not os.path.exists(STARTUP_BACKUP):
+        return err_result("Бэкап автозагрузки не найден: ни один элемент не отключался через disable_startup")
+    backup = json.load(open(STARTUP_BACKUP, encoding="utf-8"))
+    entry = None
+    for item in backup:
+        if item["name"] == name:
+            entry = item
+            break
+    if entry is None:
+        return err_result(f"«{name}» не найдено среди отключённых (смотрите list_startup, секция «ОТКЛЮЧЕНО»)")
+    hive = winreg.HKEY_CURRENT_USER if entry["hive"] == "HKCU" else winreg.HKEY_LOCAL_MACHINE
+    try:
+        key = winreg.OpenKey(hive, entry["path"], 0, winreg.KEY_SET_VALUE)
+        try:
+            winreg.SetValueEx(key, entry["name"], 0, entry["vtype"], entry["value"])
+        finally:
+            winreg.CloseKey(key)
+    except PermissionError:
+        return err_result(f"Нужны права администратора для записи в {entry['hive']} (элемент «{name}»)")
+    except OSError as exc:
+        return err_result(str(exc))
+    backup.remove(entry)
+    if backup:
+        json.dump(backup, open(STARTUP_BACKUP, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    else:
+        os.remove(STARTUP_BACKUP)
+    return text_result(f"«{name}» снова включено в автозагрузку ({entry['spot']}), запись убрана из бэкапа.")
+
+
 HOSTS = r"C:\Windows\System32\drivers\etc\hosts"
 
 
@@ -270,6 +311,45 @@ def tool_add_hosts(args):
         return err_result("Нужны права администратора для записи в hosts")
     except OSError as exc:
         return err_result(str(exc))
+
+
+def tool_remove_hosts(args):
+    require_windows()
+    hostname = (args.get("hostname") or "").strip().lower()
+    if not hostname:
+        return err_result("Укажите hostname (имя из read_hosts)")
+    dry_run = bool(args.get("dry_run", True))
+    try:
+        with open(HOSTS, encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()
+    except OSError as exc:
+        return err_result(str(exc))
+    removed, kept = [], []
+    for line in lines:
+        stripped = line.strip()
+        hit = False
+        if stripped and not stripped.startswith("#"):
+            parts = stripped.split()
+            hit = hostname in [p.lower() for p in parts[1:]]
+        (removed if hit else kept).append(line)
+    if not removed:
+        return text_result(f"Записей с именем «{hostname}» в hosts не найдено — файл не изменён.")
+    if dry_run:
+        preview = "".join("  " + l for l in removed)
+        return text_result(
+            f"DRY-RUN: будут удалены {len(removed)} строк(и) с «{hostname}»:\n{preview}"
+            f"Файл не изменён. Для реального удаления вызовите с dry_run=false.")
+    try:
+        with open(HOSTS, "w", encoding="utf-8") as fh:
+            fh.writelines(kept)
+        run_hidden(["ipconfig", "/flushdns"])
+    except PermissionError:
+        return err_result("Нужны права администратора для записи в hosts")
+    except OSError as exc:
+        return err_result(str(exc))
+    shown = "".join("  " + l for l in removed)
+    return text_result(
+        f"Удалено {len(removed)} строк(и) с «{hostname}» (DNS-кеш сброшен):\n{shown}")
 
 
 def _dir_size_fast(path, deadline):
@@ -788,19 +868,37 @@ def tool_find_files(args):
 
 def tool_scheduled_tasks(args):
     require_windows()
-    name_filter = (args.get("filter") or "").lower()
-    out, _, _ = run_hidden(["schtasks", "/query", "/fo", "csv", "/nh"], timeout=60)
-    rows = []
-    for line in out.splitlines():
-        parts = [p.strip('"') for p in line.split('","')]
-        if len(parts) >= 2 and (not name_filter or name_filter in parts[0].lower()):
-            rows.append(parts)
-        if len(rows) >= 50:
-            break
-    if not rows:
-        return text_result("Задачи не найдены.")
-    lines = [f"{r[0]}  —  {r[1]}" for r in rows]
-    return text_result(f"Задачи планировщика ({len(rows)}):\n" + "\n".join(lines))
+    action = (args.get("action") or "list").lower()
+    if action == "list":
+        name_filter = (args.get("filter") or "").lower()
+        out, _, _ = run_hidden(["schtasks", "/query", "/fo", "csv", "/nh"], timeout=60)
+        rows = []
+        for line in out.splitlines():
+            parts = [p.strip('"') for p in line.split('","')]
+            if len(parts) >= 2 and (not name_filter or name_filter in parts[0].lower()):
+                rows.append(parts)
+            if len(rows) >= 50:
+                break
+        if not rows:
+            return text_result("Задачи не найдены.")
+        lines = [f"{r[0]}  —  {r[1]}" for r in rows]
+        return text_result(f"Задачи планировщика ({len(rows)}):\n" + "\n".join(lines))
+    name = (args.get("name") or "").strip()
+    if action not in ("run", "end", "enable", "disable"):
+        return err_result("action: list|run|end|enable|disable")
+    if not name:
+        return err_result(f"Укажите name (точное имя задачи из action=list) для action={action}")
+    if action == "run":
+        cmd = ["schtasks", "/Run", "/TN", name]
+    elif action == "end":
+        cmd = ["schtasks", "/End", "/TN", name]
+    else:
+        cmd = ["schtasks", "/Change", "/TN", name, "/ENABLE" if action == "enable" else "/DISABLE"]
+    out, err, code = run_hidden(cmd, timeout=30)
+    result = (out or err).strip()
+    if code != 0:
+        return err_result(f"schtasks завершился с кодом {code}: {result}")
+    return text_result(f"action={action} для «{name}» выполнен\n{result}")
 
 
 def tool_battery_status(args=None):
@@ -1197,16 +1295,25 @@ TOOLS = [
          "required": ["name", "action"]}},
     {"name": "list_startup", "description": "List Windows autostart entries: registry Run keys (HKCU and HKLM) plus the Startup folder, including entries previously disabled by this server. Use when the user asks why the PC boots slowly or what starts with Windows.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "disable_startup", "description": "Disable an autostart entry by exact name from list_startup. Reversible: the value is backed up to startup_backup.json before removal. Use to speed up boot; confirm with the user first.",
+    {"name": "disable_startup", "description": "Disable an autostart entry by exact name from list_startup. Reversible: the value is backed up to startup_backup.json before removal. Use to speed up boot; confirm with the user first. To bring an entry back use enable_startup.",
      "inputSchema": {"type": "object", "properties": {
          "name": {"type": "string", "description": "exact entry name as shown by list_startup"}},
          "required": ["name"]}},
+    {"name": "enable_startup", "description": "Re-enable an autostart entry previously disabled with disable_startup: restores the exact registry value (hive, path, name, type) from startup_backup.json and removes it from the backup list. Mutating counterpart of disable_startup. Use when the user wants to undo a startup disablement; for the current inventory including disabled entries use list_startup. Output: a confirmation line; a clear error when the name is not among the disabled entries or admin rights are missing for HKLM.",
+     "inputSchema": {"type": "object", "properties": {
+         "name": {"type": "string", "description": "exact entry name from the disabled section of list_startup"}},
+         "required": ["name"]}},
     {"name": "read_hosts", "description": "Read the Windows hosts file (C:/Windows/System32/drivers/etc/hosts). Use to inspect DNS overrides or blocked domains.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "add_hosts", "description": "Append an ip-to-hostname mapping to the Windows hosts file and flush the DNS cache. Use to block a domain (e.g. 0.0.0.0 example.com) or create a local alias. Requires administrator rights.",
+    {"name": "add_hosts", "description": "Append an ip-to-hostname mapping to the Windows hosts file and flush the DNS cache. Use to block a domain (e.g. 0.0.0.0 example.com) or create a local alias. Requires administrator rights. To undo an entry use remove_hosts.",
      "inputSchema": {"type": "object", "properties": {
          "ip": {"type": "string", "description": "IP address, e.g. 0.0.0.0 to block"}, "hostname": {"type": "string", "description": "domain to map, e.g. ads.example.com"}},
          "required": ["ip", "hostname"]}},
+    {"name": "remove_hosts", "description": "Remove entries for a hostname from the Windows hosts file (C:/Windows/System32/drivers/etc/hosts): every active (non-comment) line containing that name is deleted and the DNS cache is flushed. Mutating counterpart of add_hosts. dry_run=true (default) only PREVIEWS the lines that would be deleted without touching the file; call with dry_run=false to actually remove them. Use to unblock a domain or drop a stale alias; to inspect current entries use read_hosts first. Output: the list of removed (or would-be-removed) lines; a clear not-found message when the hostname is absent; a clear error when administrator rights are missing.",
+     "inputSchema": {"type": "object", "properties": {
+         "hostname": {"type": "string", "description": "exact hostname to remove, e.g. ads.example.com"},
+         "dry_run": {"type": "boolean", "description": "true (default) = only show which lines would be deleted, without changing the file"}},
+         "required": ["hostname"]}},
     {"name": "clean_temp", "description": "Clean Windows temp folders (user Temp, C:/Windows/Temp, INetCache). dry_run=true (default) only reports how much space can be freed without deleting anything; run dry_run=false to actually clean. Skips locked files safely.",
      "inputSchema": {"type": "object", "properties": {
          "dry_run": {"type": "boolean", "description": "true (default) = only report how much space could be freed, without deleting anything"}}}},
@@ -1264,8 +1371,11 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "path": {"type": "string", "description": "folder to search in"}, "pattern": {"type": "string", "description": "wildcard like *.log or report*.docx (default *)"}, "limit": {"type": "number", "description": "max files to return (default 50)"}},
          "required": ["path"]}},
-    {"name": "scheduled_tasks", "description": "List Windows Task Scheduler entries with task name and next run time (schtasks /query). Optional 'filter' narrows by name substring, e.g. 'Google'. Use to audit background activity, updaters and telemetry tasks. Output: one line per task - name and next run time.",
-     "inputSchema": {"type": "object", "properties": {"filter": {"type": "string", "description": "substring filter, case-insensitive"}}}},
+    {"name": "scheduled_tasks", "description": "Manage Windows Task Scheduler entries (schtasks). action='list' (default) lists tasks with name and next run time - optional 'filter' narrows by name substring, e.g. 'Google'; use it to audit background activity, updaters and telemetry tasks. The other actions MUTATE task state and require 'name' (exact task name from the list): 'run' starts a task now (schtasks /Run), 'end' stops a running task (schtasks /End), 'enable'/'disable' toggle a task (schtasks /Change /ENABLE|/DISABLE). Use 'run' to trigger a maintenance task on demand, 'disable' for telemetry the user asked to silence - confirm with the user first. Output: for list - one 'name - next run time' line per task; for mutations - the schtasks confirmation, or a clear error with the exit code when the task name does not exist or rights are insufficient.",
+     "inputSchema": {"type": "object", "properties": {
+         "action": {"type": "string", "enum": ["list", "run", "end", "enable", "disable"], "description": "list (default, read-only) or a mutating action: run/end/enable/disable"},
+         "name": {"type": "string", "description": "exact task name from action=list, required for run/end/enable/disable"},
+         "filter": {"type": "string", "description": "substring filter for action=list, case-insensitive"}}}},
     {"name": "battery_status", "description": "Show battery charge percentage and status (charging/on battery) for laptops. Reports when no battery is present (desktop PCs).",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "set_dns", "description": "Set primary (and optional secondary) DNS server on a network adapter by its name from network_info, then flush the DNS cache. Requires administrator rights.",
@@ -1297,8 +1407,10 @@ _ANNOTATIONS = {
     "service_action": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
     "list_startup": {"readOnlyHint": True, "destructiveHint": False},
     "disable_startup": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
+    "enable_startup": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
     "read_hosts": {"readOnlyHint": True, "destructiveHint": False},
     "add_hosts": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
+    "remove_hosts": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True},
     "clean_temp": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False},
     "find_duplicates": {"readOnlyHint": True, "destructiveHint": False},
     "hash_file": {"readOnlyHint": True, "destructiveHint": False},
@@ -1319,7 +1431,7 @@ _ANNOTATIONS = {
     "ping_host": {"readOnlyHint": True, "destructiveHint": False},
     "wake_on_lan": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
     "find_files": {"readOnlyHint": True, "destructiveHint": False},
-    "scheduled_tasks": {"readOnlyHint": True, "destructiveHint": False},
+    "scheduled_tasks": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
     "battery_status": {"readOnlyHint": True, "destructiveHint": False},
     "set_dns": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
     "flush_dns": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
@@ -1349,8 +1461,10 @@ HANDLERS = {
     "service_action": tool_service_action,
     "list_startup": tool_list_startup,
     "disable_startup": tool_disable_startup,
+    "enable_startup": tool_enable_startup,
     "read_hosts": tool_read_hosts,
     "add_hosts": tool_add_hosts,
+    "remove_hosts": tool_remove_hosts,
     "clean_temp": tool_clean_temp,
     "find_duplicates": tool_find_duplicates,
     "hash_file": tool_hash_file,

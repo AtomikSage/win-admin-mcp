@@ -20,21 +20,22 @@ Works with Claude Desktop, Cursor, and any MCP-compatible client.
 Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows** - native registry access, `sc`, `tasklist`, PowerShell under the hood. Ask your AI agent things like:
 
 - "What's eating my RAM right now?" -> `list_processes`
-- "Clean up my startup, it's booting forever" -> `list_startup` / `disable_startup`
+- "Clean up my startup, it's booting forever" -> `list_startup` / `disable_startup` (and `enable_startup` to undo)
 - "Find duplicate files in my Downloads" -> `find_duplicates`
 - "How much temp junk can I delete?" -> `clean_temp` (dry-run first!)
 - "Restart the print spooler" -> `service_action`
-- "Block this domain in hosts" -> `add_hosts`
+- "Block this domain in hosts" -> `add_hosts` (and `remove_hosts` to unblock)
+- "Run that maintenance task right now" -> `scheduled_tasks` (action=run)
 
-## Tools (45)
+## Tools (47)
 
 | Tool | What it does |
 |---|---|
 | `system_info` | OS, CPU, RAM, uptime |
 | `list_processes` / `kill_process` | process list (filterable) / terminate by PID or name |
 | `list_services` / `service_action` | services with status / start, stop, restart |
-| `list_startup` / `disable_startup` | autostart from registry + Startup folder / reversible disable (backup included) |
-| `read_hosts` / `add_hosts` | read hosts file / add entry + flush DNS |
+| `list_startup` / `disable_startup` / `enable_startup` | autostart from registry + Startup folder / reversible disable (backup included) / re-enable a disabled entry |
+| `read_hosts` / `add_hosts` / `remove_hosts` | read hosts file / add entry + flush DNS / remove entries by hostname (dry-run preview by default) |
 | `clean_temp` | temp cleanup with dry-run mode (shows freed space first) |
 | `find_duplicates` | duplicate files via SHA-256 |
 | `hash_file` | MD5/SHA-1/SHA-256/SHA-512 |
@@ -53,7 +54,7 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 | `ping_host` | ping any host |
 | `wake_on_lan` | send magic packet to wake a PC |
 | `find_files` | recursive file search by pattern (fast, capped) |
-| `scheduled_tasks` | Windows Task Scheduler entries (filterable) |
+| `scheduled_tasks` | Task Scheduler: list entries, or run / end / enable / disable a task by name |
 | `battery_status` | battery charge and status |
 | `set_dns` / `flush_dns` | set adapter DNS / flush DNS cache |
 | `disk_health` | SMART-style health of physical drives (SSD/HDD, status, capacity) |
@@ -85,13 +86,13 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 }
 ```
 
-3. Restart the client. Done - the agent now has 45 Windows tools.
+3. Restart the client. Done - the agent now has 47 Windows tools.
 
 > Some tools (hosts file, HKLM services) need the client to run **as Administrator**.
 
 ## Safety
 
-- Destructive actions are conservative: `clean_temp` defaults to dry-run, `disable_startup` keeps a JSON backup, `kill_process` requires explicit PID/name.
+- Destructive actions are conservative: `clean_temp` defaults to dry-run, `disable_startup` keeps a JSON backup (restorable via `enable_startup`), `remove_hosts` previews deletions by default, `kill_process` requires explicit PID/name.
 - Everything runs **locally** - no network calls, no telemetry.
 
 ## Related projects
@@ -111,14 +112,16 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 Большинство MCP-серверов пишутся под macOS/Linux. Этот сделан **для Windows, на Windows** - нативный доступ к реестру, `sc`, `tasklist`, PowerShell под капотом. Спрашивайте агента:
 
 - «Что жрёт память?» - `list_processes`
-- «Почисти автозагрузку, комп вечно грузится» - `list_startup` / `disable_startup`
+- «Почисти автозагрузку, комп вечно грузится» - `list_startup` / `disable_startup` (а `enable_startup` вернёт обратно)
 - «Найди дубли в Загрузках» - `find_duplicates`
 - «Сколько мусора в темпе?» - `clean_temp` (сначала dry-run!)
 - «Перезапусти спулер печати» - `service_action`
+- «Убери этот домен из hosts» - `remove_hosts` (сначала покажет, что удалит)
+- «Запусти задачу обслуживания прямо сейчас» - `scheduled_tasks` (action=run)
 
-## Инструменты (14)
+## Инструменты (47)
 
-См. таблицу выше - все 45 инструментов доступны сразу после подключения.
+См. таблицу выше - все 47 инструментов доступны сразу после подключения.
 
 ## Установка
 
@@ -136,11 +139,11 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 }
 ```
 
-3. Перезапустите клиент - у агента появилось 45 инструментов Windows.
+3. Перезапустите клиент - у агента появилось 47 инструментов Windows.
 
 > Для части инструментов (hosts, системные службы) клиент нужно запускать **от администратора**.
 
 ## Безопасность
 
-- Деструктивные действия консервативны: `clean_temp` по умолчанию только считает, `disable_startup` сохраняет бэкап, `kill_process` требует явного PID/имени.
+- Деструктивные действия консервативны: `clean_temp` по умолчанию только считает, `disable_startup` сохраняет бэкап (восстановление - `enable_startup`), `remove_hosts` по умолчанию показывает, что удалит, `kill_process` требует явного PID/имени.
 - Всё работает **локально** - никаких сетевых запросов и телеметрии.
