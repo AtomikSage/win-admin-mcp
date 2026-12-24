@@ -1,7 +1,6 @@
 ﻿# win-admin-mcp
 
 [![win-admin-mcp MCP server - quality and maintenance score on Glama](https://glama.ai/mcp/servers/AtomikSage/win-admin-mcp/badges/card.svg?v=3.1.0)](https://glama.ai/mcp/servers/AtomikSage/win-admin-mcp)
-[![Win Admin MCP server](https://mcprush.com/badge/win-admin-mcp/card.svg)](https://mcprush.com/to/win-admin-mcp?ref=badge)
 
 [![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-atomiksage-win-admin-mcp-0fe42aaa/badge.svg)](https://www.tensorblock.co/mcp/servers/github-atomiksage-win-admin-mcp-0fe42aaa)
 
