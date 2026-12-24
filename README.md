@@ -1,6 +1,6 @@
 ﻿# win-admin-mcp
 
-[![win-admin-mcp MCP server - quality and maintenance score on Glama](https://glama.ai/mcp/servers/AtomikSage/win-admin-mcp/badges/card.svg?v=3.1.0)](https://glama.ai/mcp/servers/AtomikSage/win-admin-mcp)
+[![win-admin-mcp MCP server - quality and maintenance score on Glama](https://glama.ai/mcp/servers/AtomikSage/win-admin-mcp/badges/card.svg?v=3.2.0)](https://glama.ai/mcp/servers/AtomikSage/win-admin-mcp)
 
 [![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-atomiksage-win-admin-mcp-0fe42aaa/badge.svg)](https://www.tensorblock.co/mcp/servers/github-atomiksage-win-admin-mcp-0fe42aaa)
 
@@ -28,7 +28,7 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 - "Run that maintenance task right now" -> `task_action` (action=run)
 - "Show me my screen" -> `take_screenshot`
 
-## Tools (24)
+## Tools (26)
 
 | Tool | What it does |
 |---|---|
@@ -41,6 +41,8 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 | `list_installed_programs` | installed software from registry |
 | `list_recent_errors` | latest errors from Windows event logs |
 | `list_windows_updates` | installed hotfixes + pending updates list |
+| `windows_update_scan` | trigger a background Windows Update scan (returns immediately) |
+| `export_report` | export a report (services/processes/startup/programs/updates/system/errors) to an HTML or JSON file |
 | `take_screenshot` | screen capture to BMP + inline PNG image content (pure ctypes, zero deps) |
 | `get_clipboard` / `set_clipboard` | read / write clipboard text |
 | `lock_workstation` | lock the workstation |
@@ -67,13 +69,14 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 }
 ```
 
-3. Restart the client. Done - the agent now has 24 Windows tools.
+3. Restart the client. Done - the agent now has 26 Windows tools.
 
 > Some tools (HKLM services, HKLM startup entries) need the client to run **as Administrator**.
 
 ## Safety
 
 - Destructive actions are conservative: `disable_startup` keeps a JSON backup (restorable via `enable_startup`), `kill_process` requires explicit PID/name, `shutdown_pc` has a delay and can be aborted with `cancel_shutdown`.
+- `export_report` only writes a report file to disk; `windows_update_scan` only triggers the standard Windows Update background scan - neither can harm the system.
 - Everything runs **locally** - no network calls, no telemetry.
 
 ## Related projects
@@ -102,9 +105,14 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 - «Запусти задачу обслуживания прямо сейчас» - `task_action` (action=run)
 - «Покажи мой экран» - `take_screenshot`
 
-## Инструменты (24)
+## Инструменты (26)
 
-См. таблицу выше - все 24 инструмента доступны сразу после подключения.
+См. таблицу выше - все 26 инструментов доступны сразу после подключения.
+
+| Инструмент | Что делает |
+|---|---|
+| `windows_update_scan` | запускает фоновое сканирование Windows Update (возвращается сразу, результаты - через `list_windows_updates`) |
+| `export_report` | выгружает отчёт (службы/процессы/автозагрузка/программы/обновления/система/ошибки) в HTML- или JSON-файл |
 
 ## Установка
 
@@ -122,11 +130,12 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 }
 ```
 
-3. Перезапустите клиент - у агента появилось 24 инструмента Windows.
+3. Перезапустите клиент - у агента появилось 26 инструментов Windows.
 
 > Для части инструментов (службы HKLM, автозагрузка HKLM) клиент нужно запускать **от администратора**.
 
 ## Безопасность
 
 - Деструктивные действия консервативны: `disable_startup` сохраняет бэкап (восстановление - `enable_startup`), `kill_process` требует явного PID/имени, `shutdown_pc` имеет задержку и отменяется через `cancel_shutdown`.
+- `export_report` лишь пишет файл отчёта на диск; `windows_update_scan` лишь запускает штатное фоновое сканирование Windows Update - вреда от них нет.
 - Всё работает **локально** - никаких сетевых запросов и телеметрии.

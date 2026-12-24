@@ -20,6 +20,8 @@ Claude Desktop config (%APPDATA%\\Claude\\claude_desktop_config.json):
 }
 """
 import base64
+import html
+import io
 import json
 import os
 import platform
@@ -44,7 +46,7 @@ def require_windows():
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "win-admin-mcp"
-SERVER_VERSION = "3.1.0"
+SERVER_VERSION = "3.2.0"
 
 
 # --------------------------------------------------------------------------- #
@@ -623,6 +625,160 @@ def tool_list_windows_updates(args=None):
                        "\n\n=== Ожидающие установки ===\n" + out2.strip())
 
 
+def tool_windows_update_scan(args=None):
+    require_windows()
+    out, err, code = run_hidden(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+         "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
+         "$comOk = $false; "
+         "try { (New-Object -ComObject Microsoft.Update.AutoUpdate).DetectNow(); $comOk = $true } "
+         "catch { Write-Output ('COM_ERR: ' + $_.Exception.Message) }; "
+         "Write-Output ('COM_OK: ' + $comOk); "
+         "$usoOk = $false; "
+         "try { Start-Process usoclient -ArgumentList 'StartScan' -WindowStyle Hidden -ErrorAction Stop; $usoOk = $true } "
+         "catch { Write-Output ('USO_ERR: ' + $_.Exception.Message) }; "
+         "Write-Output ('USO_OK: ' + $usoOk)"],
+        timeout=15)
+    com_ok = "COM_OK: True" in out
+    uso_ok = "USO_OK: True" in out
+    com_err = next((l[len("COM_ERR: "):].strip() for l in out.splitlines()
+                    if l.startswith("COM_ERR:")), "")
+    uso_err = next((l[len("USO_ERR: "):].strip() for l in out.splitlines()
+                    if l.startswith("USO_ERR:")), "")
+    hint = "Результаты появятся в list_windows_updates в течение нескольких минут."
+    if com_ok and uso_ok:
+        return text_result(
+            "Сканирование Windows Update запущено в фоне "
+            "(COM DetectNow + usoclient StartScan). " + hint)
+    if uso_ok:
+        return text_result(
+            f"COM-вызов DetectNow не удался ({com_err or 'без деталей'}), "
+            f"но usoclient StartScan запущен — сканирование должно стартовать. " + hint)
+    if com_ok:
+        return text_result(
+            f"Сканирование запущено через COM DetectNow; "
+            f"usoclient не стартовал ({uso_err or 'без деталей'}). " + hint)
+    return err_result(
+        "Не удалось запустить сканирование: "
+        f"COM DetectNow: {com_err or 'ошибка'}; usoclient: {uso_err or 'ошибка'}")
+
+
+_REPORT_QUERIES = {
+    "services":
+        "Get-Service | Select-Object Name, DisplayName, Status, StartType | "
+        "ConvertTo-Json -Compress",
+    "processes":
+        "Get-Process | Sort-Object CPU -Descending | "
+        "Select-Object -First 100 Name, Id, CPU, WorkingSet64 | ConvertTo-Json -Compress",
+    "startup":
+        "Get-CimInstance Win32_StartupCommand | "
+        "Select-Object Name, Command, Location, User | ConvertTo-Json -Compress",
+    "programs":
+        "Get-ItemProperty "
+        "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*, "
+        "HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | "
+        "Where-Object { $_.DisplayName } | "
+        "Select-Object DisplayName, DisplayVersion, Publisher, InstallDate | "
+        "ConvertTo-Json -Compress",
+    "updates":
+        "Get-HotFix | Sort-Object InstalledOn -Descending | "
+        "Select-Object HotFixID, Description, InstalledOn | ConvertTo-Json -Compress",
+    "system":
+        "$cs = Get-CimInstance Win32_ComputerSystem; "
+        "$os = Get-CimInstance Win32_OperatingSystem; "
+        "[PSCustomObject]@{ Manufacturer = $cs.Manufacturer; Model = $cs.Model; "
+        "OS = $os.Caption; Version = $os.Version; LastBoot = $os.LastBootUpTime; "
+        "TotalRAMGB = [math]::Round($cs.TotalPhysicalMemory / 1GB, 1) } | "
+        "ConvertTo-Json -Compress",
+    "errors":
+        "try { Get-WinEvent -FilterHashtable @{LogName='Application','System'; Level=2} "
+        "-MaxEvents 50 -ErrorAction Stop | "
+        "Select-Object TimeCreated, LogName, ProviderName, Id, "
+        "@{n='Message';e={ $m = ($_.Message -replace '\\r?\\n', ' '); "
+        "if ($m.Length -gt 300) { $m.Substring(0, 300) } else { $m } }} | "
+        "ConvertTo-Json -Compress } catch { '[]' }",
+}
+
+
+def _render_html_report(report, rows):
+    """Минимальная самодостаточная тёмная HTML-страница с таблицей."""
+    esc = html.escape
+    title = f"win-admin-mcp report: {report}"
+    parts = [
+        "<!DOCTYPE html>",
+        '<html lang="en"><head><meta charset="utf-8">',
+        f"<title>{esc(title)}</title>",
+        "<style>"
+        "body{background:#14161a;color:#e6e6e6;font-family:'Segoe UI',Arial,sans-serif;margin:24px}"
+        "h1{font-size:20px;color:#7ab8ff}p{color:#9aa0a6;font-size:13px}"
+        "table{border-collapse:collapse;width:100%}"
+        "th,td{border:1px solid #333;padding:6px 10px;text-align:left;font-size:13px;vertical-align:top}"
+        "th{background:#1f2329}"
+        "tr:nth-child(even){background:#1a1d22}"
+        "td{white-space:pre-wrap;word-break:break-word}"
+        "</style>",
+        "</head><body>",
+        f"<h1>{esc(title)}</h1>",
+        f"<p>Generated {esc(time.strftime('%Y-%m-%d %H:%M:%S'))} by win-admin-mcp, "
+        f"rows: {len(rows)}</p>",
+    ]
+    if not rows:
+        parts.append("<p>No data.</p>")
+    else:
+        cols = list(rows[0].keys())
+        parts.append("<table><thead><tr>"
+                     + "".join(f"<th>{esc(str(c))}</th>" for c in cols)
+                     + "</tr></thead><tbody>")
+        for row in rows:
+            cells = []
+            for c in cols:
+                v = row.get(c)
+                cells.append("<td>" + esc("" if v is None else str(v)) + "</td>")
+            parts.append("<tr>" + "".join(cells) + "</tr>")
+        parts.append("</tbody></table>")
+    parts.append("</body></html>")
+    return "\n".join(parts)
+
+
+def tool_export_report(args):
+    require_windows()
+    report = (args.get("report") or "").strip().lower()
+    fmt = (args.get("format") or "html").strip().lower()
+    if report not in _REPORT_QUERIES:
+        return err_result(
+            f"Неизвестный тип отчёта: «{report or '(пусто)'}». "
+            f"Доступны: {', '.join(sorted(_REPORT_QUERIES))}")
+    if fmt not in ("html", "json"):
+        return err_result("Параметр format должен быть html или json")
+    path = (args.get("path") or "").strip()
+    if not path:
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        ext = "html" if fmt == "html" else "json"
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            f"report_{report}_{stamp}.{ext}")
+    try:
+        data = ps_json(_REPORT_QUERIES[report], timeout=120)
+    except Exception as exc:
+        return err_result(f"Не удалось собрать данные отчёта «{report}»: {exc}")
+    if isinstance(data, dict):
+        data = [data]
+    elif data is None:
+        data = []
+    if fmt == "json":
+        content = json.dumps(data, ensure_ascii=False, indent=2)
+    else:
+        content = _render_html_report(report, data)
+    try:
+        with io.open(path, "w", encoding="utf-8") as fh:
+            fh.write(content)
+    except OSError as exc:
+        return err_result(f"Не удалось записать файл {path}: {exc}")
+    size = os.path.getsize(path)
+    return text_result(
+        f"Отчёт «{report}» сохранён: {path}\n"
+        f"Строк: {len(data)}, формат: {fmt}, размер: {size} байт.")
+
+
 def tool_list_env_vars(args):
     require_windows()
     action = args.get("action", "get")
@@ -764,6 +920,14 @@ TOOLS = [
          "filter": {"type": "string", "description": "substring filter for action=list, case-insensitive"}}}},
     {"name": "get_battery_status", "description": "Show battery charge percentage and status (charging/on battery) for laptops. Use when the user asks about battery life or charge level. Do NOT use for per-app power consumption - Windows does not expose that per process. Returns: one 'name: NN%, status' line per battery; a clear message when no battery is present (desktop PCs).",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "windows_update_scan", "description": "Trigger a Windows Update scan in the background (COM Microsoft.Update.AutoUpdate.DetectNow plus usoclient StartScan) and return immediately - it does NOT wait for the scan to finish. Use when the user asks to check for updates and the pending list in list_windows_updates looks stale. Do NOT use to list updates - use list_windows_updates; this tool only triggers the scan and returns immediately. Returns: a confirmation naming which trigger mechanisms fired; if the COM call fails (e.g. blocked by policy) the usoclient attempt is still reported honestly; an error only when both mechanisms fail.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "export_report", "description": "Export a system report and WRITE it to a file on disk (mutating: creates or overwrites a file). Seven report types: services, processes, startup, programs, updates, system, errors. Use when the user wants a snapshot saved as a shareable file instead of read in chat. Do NOT use for disk or duplicate-file reports - use win-toolkit-mcp instead. format 'html' (default) produces a minimal self-contained dark HTML page with a table; 'json' produces pretty-printed JSON. Default path is report_<report>_<YYYYMMDD_HHMMSS>.<ext> next to the server script; pass 'path' to override. Returns: a confirmation with the file path, row count and byte size; a clear error when data gathering fails or the file is not writable.",
+     "inputSchema": {"type": "object", "properties": {
+         "report": {"type": "string", "enum": ["services", "processes", "startup", "programs", "updates", "system", "errors"], "description": "which report to export"},
+         "format": {"type": "string", "enum": ["html", "json"], "description": "output format (default html)"},
+         "path": {"type": "string", "description": "output file path; default report_<report>_<timestamp> next to the server script"}},
+         "required": ["report"]}},
 ]
 
 # MCP annotations: помогают клиенту понять безопасность инструментов
@@ -792,6 +956,8 @@ _ANNOTATIONS = {
     "cancel_shutdown": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
     "task_action": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False},
     "get_battery_status": {"readOnlyHint": True, "destructiveHint": False},
+    "windows_update_scan": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+    "export_report": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
 }
 
 for _tool in TOOLS:
@@ -823,6 +989,8 @@ HANDLERS = {
     "cancel_shutdown": tool_cancel_shutdown,
     "task_action": tool_task_action,
     "get_battery_status": tool_get_battery_status,
+    "windows_update_scan": tool_windows_update_scan,
+    "export_report": tool_export_report,
 }
 
 
