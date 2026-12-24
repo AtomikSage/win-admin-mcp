@@ -38,6 +38,6 @@ jobs:
           assert init["result"]["serverInfo"]["name"] == "win-admin-mcp", init
           tools = call(2, "tools/list")
           count = len(tools["result"]["tools"])
-          assert count == 24, count
+          assert count == 26, count
           proc.kill()
           print(f"smoke test OK: {count} tools")
