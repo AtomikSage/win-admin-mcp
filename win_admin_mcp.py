@@ -25,6 +25,7 @@ import io
 import json
 import os
 import platform
+import re
 import struct
 import subprocess
 import sys
@@ -46,7 +47,7 @@ def require_windows():
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "win-admin-mcp"
-SERVER_VERSION = "3.2.0"
+SERVER_VERSION = "3.3.0"
 
 
 # --------------------------------------------------------------------------- #
@@ -845,6 +846,93 @@ def tool_get_startup_impact(args=None):
     return text_result("\n".join(lines))
 
 
+def tool_defender_status(args):
+    require_windows()
+    ps = (
+        "$s = Get-MpComputerStatus; @{"
+        "service=$s.AMServiceEnabled;"
+        "rtp=$s.RealTimeProtectionEnabled;"
+        "av=$s.AntivirusEnabled;"
+        "mode=$s.AMRunningMode;"
+        "sigver=$s.AntivirusSignatureVersion;"
+        "sigage=[math]::Round(((Get-Date)-$s.AntivirusSignatureLastUpdated).TotalDays,1);"
+        "sigdate=$s.AntivirusSignatureLastUpdated.ToString('yyyy-MM-dd HH:mm');"
+        "quick=if($s.QuickScanEndTime -and $s.QuickScanEndTime.Year -gt 2000)"
+        "{$s.QuickScanEndTime.ToString('yyyy-MM-dd HH:mm')}else{'никогда'};"
+        "full=if($s.FullScanEndTime -and $s.FullScanEndTime.Year -gt 2000)"
+        "{$s.FullScanEndTime.ToString('yyyy-MM-dd HH:mm')}else{'никогда'}"
+        "} | ConvertTo-Json -Compress")
+    try:
+        st = ps_json(ps, timeout=30)
+    except Exception as e:
+        return err_result(
+            "Get-MpComputerStatus не удался (Defender отсутствует/отключён "
+            f"или нужны права): {str(e)[:300]}")
+
+    def onoff(v):
+        return "вкл" if v else "ВЫКЛ"
+
+    lines = [
+        f"Служба Defender: {onoff(st.get('service'))}",
+        f"Защита в реальном времени: {onoff(st.get('rtp'))}",
+        f"Антивирусный модуль: {onoff(st.get('av'))}",
+        f"Режим: {st.get('mode') or 'неизвестен'}",
+        f"Сигнатуры: {st.get('sigver')} от {st.get('sigdate')} "
+        f"({st.get('sigage')} дн. назад)",
+        f"Последнее быстрое сканирование: {st.get('quick')}",
+        f"Последнее полное сканирование: {st.get('full')}",
+    ]
+    if args.get("quick_scan"):
+        out, err, code = run_hidden(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "Start-MpScan -ScanType QuickScan"], timeout=30)
+        if code == 0:
+            lines.append("\nБыстрое сканирование запущено в фоне "
+                         "(длится минуты, статус - повторным вызовом)")
+        else:
+            lines.append(f"\nНе удалось запустить сканирование: "
+                         f"{(err.strip() or out.strip())[:300]}")
+    return text_result("\n".join(lines))
+
+
+def tool_power_plan(args):
+    require_windows()
+    out, err, code = run_hidden(["powercfg", "/list"], timeout=20)
+    if code != 0:
+        return err_result("powercfg не удался: " + (err.strip() or out.strip())[:300])
+    plans = []
+    for line in out.splitlines():
+        m = re.search(
+            r"([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})"
+            r"\s+\((.+?)\)\s*(\*)?\s*$", line.strip())
+        if m:
+            plans.append((m.group(1), m.group(2), bool(m.group(3))))
+    if not plans:
+        return text_result("Схемы питания не распознаны:\n" + out.strip()[:500])
+    set_plan = (args.get("set") or "").strip()
+    if set_plan:
+        target = None
+        for guid, name, active in plans:
+            if set_plan.lower() == guid.lower() or set_plan.lower() in name.lower():
+                target = (guid, name)
+                break
+        if not target:
+            names = ", ".join(n for _, n, _ in plans)
+            return err_result(f"Схема «{set_plan}» не найдена. Доступные: {names}")
+        out2, err2, code2 = run_hidden(
+            ["powercfg", "/setactive", target[0]], timeout=20)
+        if code2 != 0:
+            return err_result("Не удалось переключить: "
+                              + (err2.strip() or out2.strip())[:300])
+        return text_result(f"Активная схема питания: {target[1]}")
+    lines = ["Схемы питания:"]
+    for guid, name, active in plans:
+        mark = "  <- активна" if active else ""
+        lines.append(f"  {name} ({guid}){mark}")
+    lines.append("\nПереключить: power_plan с параметром set (имя или GUID)")
+    return text_result("\n".join(lines))
+
+
 # --------------------------------------------------------------------------- #
 #  tools schema
 # --------------------------------------------------------------------------- #
@@ -928,6 +1016,12 @@ TOOLS = [
          "format": {"type": "string", "enum": ["html", "json"], "description": "output format (default html)"},
          "path": {"type": "string", "description": "output file path; default report_<report>_<timestamp> next to the server script"}},
          "required": ["report"]}},
+    {"name": "defender_status", "description": "Report Windows Defender antivirus state via Get-MpComputerStatus: service/running mode, real-time protection, antivirus module, signature version with age in days, and last quick/full scan timestamps. Use when the user asks whether the PC is protected or why something was blocked. Do NOT use for third-party antivirus products - this only sees Microsoft Defender; for a broader security overview use export_report. With quick_scan=true it additionally starts a background quick scan (Start-MpScan) and reports whether the launch succeeded - the scan itself takes minutes and its result is NOT awaited. Returns: status lines; a clear error when Defender is absent, replaced by another AV or the query is denied.",
+     "inputSchema": {"type": "object", "properties": {
+         "quick_scan": {"type": "boolean", "description": "also start a background quick scan (default false = status only)"}}}},
+    {"name": "power_plan", "description": "List Windows power schemes (powercfg /list) with the active one marked, and optionally switch the active scheme by passing 'set' with a name substring or GUID (e.g. 'High performance' / 'Высокая производительность'). Use to inspect or change power behavior, e.g. before a long render or on battery. Do NOT use for battery charge info (use get_battery_status) or shutdown/reboot actions (use shutdown_pc). Switching takes effect immediately for the current session; it persists across reboots. Returns: the scheme list with GUIDs and '<- активна' marker, or a confirmation of the new active scheme; an error naming the available schemes when 'set' matches nothing.",
+     "inputSchema": {"type": "object", "properties": {
+         "set": {"type": "string", "description": "scheme name substring or GUID to activate, e.g. High performance"}}}},
 ]
 
 # MCP annotations: помогают клиенту понять безопасность инструментов
@@ -958,6 +1052,8 @@ _ANNOTATIONS = {
     "get_battery_status": {"readOnlyHint": True, "destructiveHint": False},
     "windows_update_scan": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
     "export_report": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+    "defender_status": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+    "power_plan": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
 }
 
 for _tool in TOOLS:
@@ -991,6 +1087,8 @@ HANDLERS = {
     "get_battery_status": tool_get_battery_status,
     "windows_update_scan": tool_windows_update_scan,
     "export_report": tool_export_report,
+    "defender_status": tool_defender_status,
+    "power_plan": tool_power_plan,
 }
 
 
