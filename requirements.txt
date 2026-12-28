@@ -1,2 +1,5 @@
-# win-admin-mcp uses only the Python standard library - no dependencies.
-# This file exists so GitHub dependency graph / Dependabot have data to track.
+# This project intentionally has ZERO third-party dependencies.
+# It runs on the Python standard library only (Python 3.10+).
+# This file exists so that dependency scanners (GitHub Dependency
+# Graph, Dependabot, catalog crawlers) can see that the supply
+# chain is empty - nothing to install, nothing to attack.
