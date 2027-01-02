@@ -30,7 +30,7 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 
 ## Demo
 
-![win-admin-mcp demo: clean up Windows startup with an undo](assets/demo.gif)
+https://github.com/user-attachments/assets/f38ebf1b-3e8f-4c85-a30f-ae66fd8b82e9
 
 *One-minute walkthrough (made with GitDiagram): the AI assistant lists autostart entries, disables one reversibly via a JSON backup, and brings it back on demand.*
 
@@ -116,7 +116,7 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 
 ## Демо
 
-![Демо win-admin-mcp: чистка автозагрузки Windows с откатом](assets/demo.gif)
+https://github.com/user-attachments/assets/f38ebf1b-3e8f-4c85-a30f-ae66fd8b82e9
 
 *Минутный ролик (сделан в GitDiagram): ассистент показывает автозагрузку, отключает запись с JSON-бэкапом и возвращает её обратно по запросу.*
 
