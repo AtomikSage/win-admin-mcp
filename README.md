@@ -28,6 +28,12 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 - "Run that maintenance task right now" -> `task_action` (action=run)
 - "Show me my screen" -> `take_screenshot`
 
+## Demo
+
+![win-admin-mcp demo: clean up Windows startup with an undo](assets/demo.gif)
+
+*One-minute walkthrough (made with GitDiagram): the AI assistant lists autostart entries, disables one reversibly via a JSON backup, and brings it back on demand.*
+
 ## Tools (28)
 
 | Tool | What it does |
@@ -107,6 +113,12 @@ Most MCP servers target macOS/Linux. This one is built **for Windows, on Windows
 - «Есть ли ошибки в журнале событий за сегодня?» - `list_recent_errors`
 - «Запусти задачу обслуживания прямо сейчас» - `task_action` (action=run)
 - «Покажи мой экран» - `take_screenshot`
+
+## Демо
+
+![Демо win-admin-mcp: чистка автозагрузки Windows с откатом](assets/demo.gif)
+
+*Минутный ролик (сделан в GitDiagram): ассистент показывает автозагрузку, отключает запись с JSON-бэкапом и возвращает её обратно по запросу.*
 
 ## Инструменты (28)
 
